@@ -89,9 +89,11 @@ pub fn keep_awake() -> KeepAwake {
     }
 }
 
-/// Terminal de texto para quem acessa (recurso "shell"). No Windows ainda não.
+/// Terminal de texto para quem acessa (recurso "shell"). No Windows ainda não; no Android, não.
 pub fn shell_available() -> bool {
-    !cfg!(target_os = "windows")
+    // Android: o shell rodaria como o app que embute o Elo, com acesso aos
+    // dados internos dele.
+    !cfg!(any(target_os = "windows", target_os = "android"))
 }
 
 /// Socorro para a tela travada (recurso "socorro"): só no Linux.
@@ -140,10 +142,15 @@ pub fn unlock_screen(password: &str) -> Result<(), String> {
 }
 
 pub fn os_name() -> String {
+    #[cfg(target_os = "android")]
+    if let Ok(p) = crate::embedded::get() {
+        return p.os_name();
+    }
     match std::env::consts::OS {
         "linux" => "Linux".into(),
         "windows" => "Windows".into(),
         "macos" => "macOS".into(),
+        "android" => "Android".into(),
         o => o.into(),
     }
 }
@@ -155,6 +162,16 @@ pub fn mac_address() -> String {
 
 /// Reinicia o computador (pedido de quem acessa, com permissão de controle).
 pub fn restart_computer() -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    {
+        crate::embedded::get()?.restart()
+    }
+    #[cfg(not(target_os = "android"))]
+    restart_command()
+}
+
+#[cfg(not(target_os = "android"))]
+fn restart_command() -> Result<(), String> {
     let mut cmd = if cfg!(target_os = "windows") {
         let mut c = std::process::Command::new("shutdown");
         c.args(["/r", "/t", "5", "/c", "Reiniciado pelo Elo"]);
@@ -208,7 +225,12 @@ fn terminal_command() -> Result<std::process::Command, String> {
     Ok(c)
 }
 
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(target_os = "android")]
+fn terminal_command() -> Result<std::process::Command, String> {
+    Err("o terminal na tela não existe no Android".into())
+}
+
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
 fn terminal_command() -> Result<std::process::Command, String> {
     // O escolhido pelo usuário ($TERMINAL), o padrão do Debian/Ubuntu e os das
     // áreas de trabalho mais comuns, nesta ordem.
@@ -227,6 +249,10 @@ fn terminal_command() -> Result<std::process::Command, String> {
 }
 
 pub fn computer_name() -> String {
+    #[cfg(target_os = "android")]
+    if let Ok(p) = crate::embedded::get() {
+        return p.device_name();
+    }
     std::env::var("COMPUTERNAME").or_else(|_| std::env::var("HOSTNAME")).ok().filter(|s| !s.is_empty()).or_else(|| std::fs::read_to_string("/etc/hostname").ok().map(|s| s.trim().to_string())).unwrap_or_else(|| "Computador".into())
 }
 
@@ -253,6 +279,17 @@ pub fn open_control() -> Result<Box<dyn Control>, String> {
 
 #[cfg(any(target_os = "windows", target_os = "macos"))]
 pub use native::{open_control, open_screen};
+
+/// Android: a captura e o controle vêm do app que embute o Elo.
+#[cfg(target_os = "android")]
+pub fn open_screen() -> Result<Box<dyn Screen>, String> {
+    crate::embedded::get()?.open_screen()
+}
+
+#[cfg(target_os = "android")]
+pub fn open_control() -> Result<Box<dyn Control>, String> {
+    crate::embedded::get()?.open_control()
+}
 
 #[cfg(target_os = "linux")]
 mod x11 {
@@ -674,9 +711,29 @@ mod native {
     }
 }
 
+#[cfg(not(target_os = "android"))]
+use arboard::Clipboard as Board;
+
+/// Android: a área de transferência não passa por aqui (ainda).
+#[cfg(target_os = "android")]
+struct Board;
+
+#[cfg(target_os = "android")]
+impl Board {
+    fn new() -> Result<Board, ()> {
+        Err(())
+    }
+    fn get_text(&mut self) -> Result<String, ()> {
+        Err(())
+    }
+    fn set_text(&mut self, _t: String) -> Result<(), ()> {
+        Err(())
+    }
+}
+
 /// Área de transferência (texto).
 pub struct Clip {
-    cb: Option<arboard::Clipboard>,
+    cb: Option<Board>,
     last: String,
 }
 
@@ -688,7 +745,7 @@ impl Default for Clip {
 
 impl Clip {
     pub fn new() -> Self {
-        let mut c = Self { cb: arboard::Clipboard::new().ok(), last: String::new() };
+        let mut c = Self { cb: Board::new().ok(), last: String::new() };
         c.last = c.get().unwrap_or_default();
         c
     }

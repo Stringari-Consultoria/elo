@@ -4,10 +4,16 @@
 
 #![forbid(unsafe_code)]
 
+#[cfg(not(target_os = "android"))]
+pub mod audio;
+#[cfg(target_os = "android")]
+#[path = "audio_none.rs"]
 pub mod audio;
 #[cfg(target_os = "linux")]
 mod awake;
 pub mod client;
+/// Captura e controle vindos de quem embute o Elo (usado no Android).
+pub mod embedded;
 #[cfg(target_os = "linux")]
 mod keymap;
 #[cfg(target_os = "linux")]
