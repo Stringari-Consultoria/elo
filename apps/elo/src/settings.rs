@@ -127,6 +127,8 @@ pub struct Settings {
     /// Administrador: chave secreta dos técnicos (hex), se foi criada ou
     /// importada aqui. Quem a tem aprova técnicos e gera convites.
     pub tech_ca_secret: String,
+    /// Código de acesso do servidor fechado da organização (`server`).
+    pub access: String,
 }
 
 /// Entrada de técnico guardada: só o token, nunca a senha.
@@ -136,6 +138,9 @@ pub struct TechCfg {
     pub name: String,
     pub admin: bool,
     pub token: String,
+    /// Pedido de entrada na organização ainda não aprovado.
+    #[serde(default)]
+    pub pending: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -198,6 +203,7 @@ impl Default for Settings {
             company: None,
             tech_secret: String::new(),
             tech_ca_secret: String::new(),
+            access: String::new(),
         }
     }
 }

@@ -29,6 +29,47 @@ pub struct Gestao {
     /// Chave pública dos técnicos (hex; vazio = ainda não criada).
     #[serde(default)]
     pub ca: String,
+    /// A organização dona do servidor (os técnicos são dela).
+    #[serde(default)]
+    pub org: OrgRec,
+    /// Pedidos para entrar na organização, aguardando um administrador.
+    #[serde(default)]
+    pub requests: Vec<JoinRec>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct OrgRec {
+    pub name: String,
+    /// Só entra no servidor quem tem o código de acesso (ou um convite de
+    /// empresa, ou uma conta da organização).
+    pub private: bool,
+    /// Código de acesso (normalizado com `clean_code`; vazio = ainda não gerado).
+    pub code: String,
+    /// Login pela conta da organização (OpenID Connect).
+    #[serde(default)]
+    pub sso: elo_proto::ctrl::SsoConfig,
+}
+
+/// Pedido para entrar na organização.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct JoinRec {
+    /// E-mail normalizado (vira o usuário).
+    pub user: String,
+    pub name: String,
+    pub email: String,
+    pub phone: String,
+    /// Hash Argon2 da senha escolhida.
+    pub hash: String,
+    /// Chave pública do app de quem pediu (hex).
+    pub key: String,
+    /// SHA-256 do token entregue no pedido (vale depois da aprovação).
+    pub token: String,
+    pub ip: String,
+    pub device: String,
+    pub since: u64,
+    /// Pedido feito pela conta da organização: identificador da pessoa no provedor.
+    #[serde(default)]
+    pub sso_sub: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -39,7 +80,7 @@ pub struct CompanyRec {
     pub created: u64,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct TechRec {
     pub user: String,
     pub name: String,
@@ -56,6 +97,20 @@ pub struct TechRec {
     /// Chaves dos apps do técnico e os certificados aprovados.
     #[serde(default)]
     pub keys: Vec<KeyRec>,
+    /// Contato informado no pedido de entrada (vazio nas contas criadas à mão).
+    #[serde(default)]
+    pub email: String,
+    #[serde(default)]
+    pub phone: String,
+    /// Administrador que aprovou o pedido de entrada.
+    #[serde(default)]
+    pub approved_by: String,
+    /// Quando a conta foi criada ou aprovada (segundos desde 1970; 0 = antes disto).
+    #[serde(default)]
+    pub since: u64,
+    /// Identificador da pessoa no provedor da organização (vazio = nunca entrou por ele).
+    #[serde(default)]
+    pub sso_sub: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -115,6 +170,9 @@ pub struct DevRec {
     pub alias: String,
     #[serde(default)]
     pub notes: String,
+    /// Já entrou no servidor fechado da organização (com o código, convite ou conta).
+    #[serde(default)]
+    pub admitted: bool,
 }
 
 impl Gestao {
@@ -148,6 +206,23 @@ impl Gestao {
 
     pub fn tech(&self, user: &str) -> Option<&TechRec> {
         self.techs.iter().find(|t| t.user == user)
+    }
+
+    /// Pode usar o servidor fechado: já entrou ou é de uma empresa.
+    pub fn admitted(&self, device: &str) -> bool {
+        self.devices.get(device).is_some_and(|d| d.admitted) || self.company_of(device).is_some()
+    }
+
+    /// Código de acesso confere (o código vazio nunca confere).
+    pub fn code_ok(&self, code: &str) -> bool {
+        let c = elo_proto::ctrl::clean_code(code);
+        !self.org.code.is_empty() && c == self.org.code
+    }
+
+    /// Pedido de entrada dono do token.
+    pub fn request_by_token(&self, token: &str) -> Option<&JoinRec> {
+        let h = token_hash(token);
+        self.requests.iter().find(|r| r.token == h)
     }
 
     /// Técnico dono do token, se ele ainda vale. Renova a validade.
@@ -214,6 +289,16 @@ pub fn random_text(n: usize) -> String {
     (0..n).map(|_| A[rng.gen_range(0..A.len())] as char).collect()
 }
 
+/// Código de acesso da organização (16 letras e números, ~79 bits).
+pub fn org_code() -> String {
+    random_text(16)
+}
+
+/// Código de acesso para mostrar: "abcd-efgh-jkmn-pqrs".
+pub fn pretty_code(c: &str) -> String {
+    c.as_bytes().chunks(4).map(|x| String::from_utf8_lossy(x).into_owned()).collect::<Vec<_>>().join("-")
+}
+
 /// Código de primeiro acesso: "abcd-efgh".
 pub fn setup_code() -> String {
     format!("{}-{}", random_text(4), random_text(4))
@@ -264,7 +349,7 @@ mod tests {
         std::fs::write(file(&d), b"{ quebrado").unwrap();
         assert!(Gestao::load(&d).is_err());
         assert_eq!(std::fs::read(file(&d)).unwrap(), b"{ quebrado");
-        let g = Gestao { techs: vec![TechRec { user: "a".into(), name: "A".into(), hash: "h".into(), admin: true, tokens: Vec::new(), token_seen: HashMap::new(), keys: Vec::new() }], ..Default::default() };
+        let g = Gestao { techs: vec![TechRec { user: "a".into(), name: "A".into(), hash: "h".into(), admin: true, ..Default::default() }], ..Default::default() };
         g.save(&d);
         assert_eq!(Gestao::load(&d).unwrap().techs.len(), 1);
         #[cfg(unix)]
@@ -279,7 +364,7 @@ mod tests {
     fn unused_tech_entry_expires_and_use_renews_it() {
         let h = token_hash("tok");
         let now = crate::now_secs();
-        let mut g = Gestao { techs: vec![TechRec { user: "a".into(), name: "A".into(), hash: String::new(), admin: false, tokens: vec![h.clone()], token_seen: HashMap::from([(h.clone(), now - (TOKEN_DAYS + 1) * 86_400)]), keys: Vec::new() }], ..Default::default() };
+        let mut g = Gestao { techs: vec![TechRec { user: "a".into(), name: "A".into(), tokens: vec![h.clone()], token_seen: HashMap::from([(h.clone(), now - (TOKEN_DAYS + 1) * 86_400)]), ..Default::default() }], ..Default::default() };
         assert!(g.by_token("tok").is_none(), "vencida");
         g.techs[0].token_seen.insert(h.clone(), now - (TOKEN_DAYS - 1) * 86_400);
         assert!(g.by_token("tok").is_some());
@@ -287,6 +372,22 @@ mod tests {
         g.techs[0].token_seen.insert(h.clone(), 0);
         g.techs[0].prune_tokens(now);
         assert!(g.techs[0].tokens.is_empty());
+    }
+
+    #[test]
+    fn access_code_and_admission() {
+        let mut g = Gestao::default();
+        assert!(!g.code_ok(""), "sem código gerado, nada confere");
+        g.org.code = "abcdefghjkmnpqrs".into();
+        assert!(g.code_ok("ABCD-efgh jkmn-pqrs"));
+        assert!(!g.code_ok("abcd-efgh-jkmn-pqrt"));
+        assert!(!g.admitted("1"));
+        g.devices.insert("1".into(), DevRec { admitted: true, ..Default::default() });
+        assert!(g.admitted("1"));
+        g.companies.push(CompanyRec { id: "c".into(), name: "Padaria".into(), key: "k".into(), created: 0 });
+        g.devices.insert("2".into(), DevRec { company: Some("c".into()), ..Default::default() });
+        assert!(g.admitted("2"), "computador de empresa já entrou pelo convite");
+        assert_eq!(pretty_code("abcdefghjkmnpqrs"), "abcd-efgh-jkmn-pqrs");
     }
 
     #[test]

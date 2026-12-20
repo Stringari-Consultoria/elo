@@ -6,7 +6,7 @@
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
-use elo_proto::ctrl::{FromServer, Manage, Overview, ToServer};
+use elo_proto::ctrl::{FromServer, Manage, OrgInfo, Overview, Registration, SsoStart, ToServer};
 use elo_proto::frame::write_frame;
 
 use crate::net::{Framer, ServerCfg, connect};
@@ -35,6 +35,16 @@ pub enum Event {
     /// Elo Cliente: situação do pedido de ajuda (`None` = na fila).
     HelpStatus { taken_by: Option<String> },
     Overview(Box<Overview>),
+    /// Servidor fechado da organização: falta o código de acesso (`wrong`:
+    /// o código mandado não vale). A conexão espera um código novo
+    /// (`SetIdentity`) em vez de tentar de novo sozinha.
+    AccessRequired { org: String, wrong: bool },
+    /// Pedido de entrada na organização aguardando aprovação (guarde o token).
+    Pending { user: String, name: String, token: String },
+    /// Administradores: a organização e os pedidos de entrada.
+    Org(Box<OrgInfo>),
+    /// Dados para abrir o login da organização no navegador.
+    Sso(Box<SsoStart>),
 }
 
 /// Quem é este app para o servidor, além do ID: computador de uma empresa
@@ -47,6 +57,8 @@ pub struct Identity {
     pub tech_token: Option<String>,
     /// Chave pública deste app de técnico (hex), para a aprovação.
     pub tech_key: String,
+    /// Código de acesso do servidor fechado da organização.
+    pub access: String,
 }
 
 #[derive(Debug, Clone)]
@@ -65,8 +77,14 @@ pub enum Command {
     /// Elo Cliente: pedir ajuda / desistir.
     RequestHelp(String),
     CancelHelp,
-    /// Troca a identidade (empresa do convite, token de técnico).
+    /// Troca a identidade (empresa do convite, token de técnico, código de acesso).
     SetIdentity(Identity),
+    /// Pedir para entrar na organização dona do servidor.
+    Register(Registration),
+    /// Entrar pela conta da organização: pede os dados do provedor (`Event::Sso`)...
+    SsoStart,
+    /// ...e manda o token de identidade que ele devolveu.
+    SsoLogin { id_token: String },
 }
 
 pub struct Control {
@@ -77,15 +95,36 @@ pub struct Control {
 /// Testa um servidor: conecta, apresenta-se e devolve o ID que ele atribui a
 /// este dispositivo (igual ao atual = é o mesmo servidor). Bloqueia até 15 s.
 pub fn probe(cfg: &ServerCfg, token: &[u8; 32], name: &str) -> Result<String, String> {
+    probe_with(cfg, token, name, "")
+}
+
+/// Como `probe`, mandando o código de acesso se o servidor for fechado.
+pub fn probe_with(cfg: &ServerCfg, token: &[u8; 32], name: &str, access: &str) -> Result<String, String> {
     let mut c = connect(cfg)?;
     let hello = ToServer::Hello { token: *token, name: name.to_string(), os: crate::platform::os_name(), version: elo_proto::PROTOCOL_VERSION, mac: crate::platform::mac_address() };
     write_frame(&mut c, &postcard::to_stdvec(&hello).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
     c.set_read_timeout(Some(Duration::from_secs(10)));
-    let f = elo_proto::frame::read_frame(&mut c).map_err(|e| format!("sem resposta do servidor: {e}"))?;
-    match postcard::from_bytes::<FromServer>(&f) {
-        Ok(FromServer::Welcome { id }) => Ok(id),
-        Ok(FromServer::Error { message, .. }) => Err(message),
-        _ => Err("resposta inesperada (não parece um servidor do Elo)".into()),
+    loop {
+        let f = elo_proto::frame::read_frame(&mut c).map_err(|e| format!("sem resposta do servidor: {e}"))?;
+        match postcard::from_bytes::<FromServer>(&f) {
+            Ok(FromServer::Welcome { id }) => return Ok(id),
+            Ok(FromServer::Error { message, .. }) => return Err(message),
+            Ok(FromServer::AccessRequired { org }) if access.trim().is_empty() => return Err(access_needed(&org)),
+            Ok(FromServer::AccessRequired { .. }) => {
+                let m = ToServer::Access { code: access.to_string(), invite: None, tech_token: None };
+                write_frame(&mut c, &postcard::to_stdvec(&m).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+            }
+            _ => return Err("resposta inesperada (não parece um servidor do Elo)".into()),
+        }
+    }
+}
+
+/// Aviso de servidor fechado sem código.
+pub fn access_needed(org: &str) -> String {
+    if org.is_empty() {
+        "este servidor é fechado: informe o código de acesso da organização".into()
+    } else {
+        format!("este servidor é da organização {org}: informe o código de acesso dela")
     }
 }
 
@@ -109,7 +148,8 @@ fn run(mut cfg: ServerCfg, token: [u8; 32], name: String, mut ident: Identity, r
     let mut backoff = 1u64;
     loop {
         let _ = tx.send(Event::Connecting);
-        match session(&cfg, &token, &name, &mut ident, &rx, &tx) {
+        let mut blocked = false;
+        match session(&cfg, &token, &name, &mut ident, &rx, &tx, &mut blocked) {
             Ok(Some(new)) => {
                 cfg = new;
                 backoff = 1;
@@ -120,6 +160,30 @@ fn run(mut cfg: ServerCfg, token: [u8; 32], name: String, mut ident: Identity, r
                 let _ = tx.send(Event::Offline { reason: e });
             }
         }
+        // Sem o código de acesso certo, tentar de novo não adianta (e enche o
+        // registro do servidor): espera um código novo ou outro servidor.
+        if blocked {
+            loop {
+                match rx.recv() {
+                    Err(_) | Ok(Command::Quit) => return,
+                    Ok(Command::Reconfigure(c)) => {
+                        cfg = c;
+                        break;
+                    }
+                    Ok(Command::SetIdentity(i)) => {
+                        ident = i;
+                        break;
+                    }
+                    Ok(Command::Logout) => ident.tech_token = None,
+                    Ok(Command::Connect { .. }) | Ok(Command::Login { .. }) | Ok(Command::RequestHelp(_)) | Ok(Command::Register(_)) | Ok(Command::SsoStart) | Ok(Command::SsoLogin { .. }) => {
+                        let _ = tx.send(Event::Error("sem conexão com o servidor".into()));
+                    }
+                    Ok(_) => {}
+                }
+            }
+            backoff = 1;
+            continue;
+        }
         // Espera, mas atende comandos (troca de servidor, sair).
         let until = Instant::now() + Duration::from_secs(backoff);
         while Instant::now() < until {
@@ -129,7 +193,7 @@ fn run(mut cfg: ServerCfg, token: [u8; 32], name: String, mut ident: Identity, r
                     cfg = c;
                     break;
                 }
-                Ok(Command::Connect { .. }) | Ok(Command::Login { .. }) | Ok(Command::RequestHelp(_)) => {
+                Ok(Command::Connect { .. }) | Ok(Command::Login { .. }) | Ok(Command::RequestHelp(_)) | Ok(Command::Register(_)) | Ok(Command::SsoStart) | Ok(Command::SsoLogin { .. }) => {
                     let _ = tx.send(Event::Error("sem conexão com o servidor".into()));
                 }
                 Ok(Command::SetIdentity(i)) => ident = i,
@@ -142,7 +206,8 @@ fn run(mut cfg: ServerCfg, token: [u8; 32], name: String, mut ident: Identity, r
 }
 
 /// Uma conexão. `Ok(Some(cfg))` = reconectar em outro servidor; `Ok(None)` = sair.
-fn session(cfg: &ServerCfg, token: &[u8; 32], name: &str, ident: &mut Identity, rx: &Receiver<Command>, tx: &Sender<Event>) -> Result<Option<ServerCfg>, String> {
+/// `blocked`: o servidor fechado recusou a entrada (falta o código ou ele não vale).
+fn session(cfg: &ServerCfg, token: &[u8; 32], name: &str, ident: &mut Identity, rx: &Receiver<Command>, tx: &Sender<Event>, blocked: &mut bool) -> Result<Option<ServerCfg>, String> {
     let mut c = connect(cfg)?;
     let hello = ToServer::Hello { token: *token, name: name.to_string(), os: crate::platform::os_name(), version: elo_proto::PROTOCOL_VERSION, mac: crate::platform::mac_address() };
     write_frame(&mut c, &postcard::to_stdvec(&hello).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
@@ -153,6 +218,9 @@ fn session(cfg: &ServerCfg, token: &[u8; 32], name: &str, ident: &mut Identity, 
     let send = |c: &mut crate::net::Conn, m: &ToServer| -> Result<(), String> { write_frame(c, &postcard::to_stdvec(m).map_err(|e| e.to_string())?).map_err(|e| e.to_string()) };
     // Servidor com "empresas"? (só então as mensagens novas podem ir).
     let mut enterprise = false;
+    // Servidor com "organizacao"? E o nome dela, se o servidor pediu o código.
+    let mut org = false;
+    let mut org_name = String::new();
     loop {
         while let Ok(cmd) = rx.try_recv() {
             let needs = |what: &str| -> Result<(), String> {
@@ -179,7 +247,13 @@ fn session(cfg: &ServerCfg, token: &[u8; 32], name: &str, ident: &mut Identity, 
                         send(&mut c, &ToServer::Logout)?;
                     }
                 }
+                Command::Manage(Manage::SetOrg { .. } | Manage::NewOrgCode | Manage::Approve { .. } | Manage::Reject { .. }) if !org => needs("organização")?,
                 Command::Manage(m) if enterprise => send(&mut c, &ToServer::Manage(m))?,
+                Command::Register(r) if org => send(&mut c, &ToServer::Register(r))?,
+                Command::Register(_) => needs("organização")?,
+                Command::SsoStart if org => send(&mut c, &ToServer::SsoStart)?,
+                Command::SsoLogin { id_token } if org => send(&mut c, &ToServer::SsoLogin { id_token, key: ident.tech_key.clone() })?,
+                Command::SsoStart | Command::SsoLogin { .. } => needs("login pela conta da organização")?,
                 Command::RequestHelp(message) if enterprise => send(&mut c, &ToServer::RequestHelp { message })?,
                 Command::CancelHelp if enterprise => send(&mut c, &ToServer::CancelHelp)?,
                 Command::Manage(_) | Command::RequestHelp(_) | Command::CancelHelp => needs("empresas")?,
@@ -193,6 +267,7 @@ fn session(cfg: &ServerCfg, token: &[u8; 32], name: &str, ident: &mut Identity, 
                     FromServer::Welcome { id } => {
                         let features: Vec<String> = if rest.is_empty() { Vec::new() } else { postcard::from_bytes(rest).unwrap_or_default() };
                         enterprise = features.iter().any(|f| f == "empresas");
+                        org = features.iter().any(|f| f == "organizacao");
                         let _ = tx.send(Event::Online { id });
                         let _ = tx.send(Event::Features(features));
                         if enterprise {
@@ -220,6 +295,11 @@ fn session(cfg: &ServerCfg, token: &[u8; 32], name: &str, ident: &mut Identity, 
                         if code == elo_proto::ctrl::ErrorCode::Version {
                             return Err(message);
                         }
+                        if code == elo_proto::ctrl::ErrorCode::Access {
+                            *blocked = true;
+                            let _ = tx.send(Event::AccessRequired { org: org_name.clone(), wrong: true });
+                            return Err(message);
+                        }
                         if code == elo_proto::ctrl::ErrorCode::Auth {
                             Event::AuthError(message)
                         } else {
@@ -233,6 +313,30 @@ fn session(cfg: &ServerCfg, token: &[u8; 32], name: &str, ident: &mut Identity, 
                     }
                     FromServer::WakeSent { target, relays } => Event::WakeSent { target, relays },
                     FromServer::Pong | FromServer::Paired => continue,
+                    FromServer::AccessRequired { org: o } => {
+                        org_name = elo_proto::plain_text(&o, 80);
+                        let invite = ident.company.clone();
+                        let tech_token = ident.tech_token.clone();
+                        if ident.access.trim().is_empty() && invite.is_none() && tech_token.is_none() {
+                            *blocked = true;
+                            let _ = tx.send(Event::AccessRequired { org: org_name.clone(), wrong: false });
+                            return Err(access_needed(&org_name));
+                        }
+                        send(&mut c, &ToServer::Access { code: ident.access.clone(), invite, tech_token })?;
+                        continue;
+                    }
+                    FromServer::Pending { user, name, token } => {
+                        ident.tech_token = Some(token.clone());
+                        Event::Pending { user, name: elo_proto::plain_text(&name, 80), token }
+                    }
+                    FromServer::Approved => {
+                        if let Some(token) = ident.tech_token.clone() {
+                            send(&mut c, &ToServer::Resume { token, key: ident.tech_key.clone() })?;
+                        }
+                        continue;
+                    }
+                    FromServer::Org(i) => Event::Org(Box::new(i)),
+                    FromServer::Sso(s) => Event::Sso(Box::new(s)),
                 };
                 let _ = tx.send(ev);
             }

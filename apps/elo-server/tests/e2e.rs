@@ -493,7 +493,7 @@ fn companies_techs_and_help_requests() {
     let company = o.companies[0].clone();
 
     // Elo Cliente com o convite.
-    let ident = client::Identity { company: Some((company.id.clone(), company.key.clone())), tech_token: None, tech_key: String::new() };
+    let ident = client::Identity { access: String::new(), company: Some((company.id.clone(), company.key.clone())), tech_token: None, tech_key: String::new() };
     let cli = client::start_with(cfg.clone(), [12u8; 32], "Caixa da padaria".into(), ident);
     let Some(Event::Online { id: cli_id }) = wait(&cli.rx, 10, |e| matches!(e, Event::Online { .. })) else { panic!("cliente offline") };
     assert!(matches!(wait(&cli.rx, 5, |e| matches!(e, Event::Company { .. })), Some(Event::Company { name, .. }) if name == "Padaria Pão Quente"));
@@ -502,7 +502,7 @@ fn companies_techs_and_help_requests() {
     assert!(d.online && d.company.as_deref() == Some(company.id.as_str()));
 
     // Convite errado é recusado.
-    let bad = client::start_with(cfg.clone(), [13u8; 32], "Intruso".into(), client::Identity { company: Some((company.id.clone(), "chave-errada".into())), tech_token: None, tech_key: String::new() });
+    let bad = client::start_with(cfg.clone(), [13u8; 32], "Intruso".into(), client::Identity { access: String::new(), company: Some((company.id.clone(), "chave-errada".into())), tech_token: None, tech_key: String::new() });
     assert!(matches!(wait(&bad.rx, 10, |e| matches!(e, Event::Error(_))), Some(Event::Error(m)) if m.contains("convite")));
 
     // Regras: computador comum não conecta no cliente; o cliente não conecta em ninguém.
@@ -528,9 +528,9 @@ fn companies_techs_and_help_requests() {
     assert!(wait(&other.rx, 10, |e| matches!(e, Event::Online { .. })).is_some());
     other.tx.send(client::Command::Login { user: "ana".into(), password: "errada-errada".into(), setup: None, name: String::new() }).unwrap();
     assert!(wait(&other.rx, 10, |e| matches!(e, Event::AuthError(_))).is_some());
-    other.tx.send(client::Command::SetIdentity(client::Identity { company: None, tech_token: Some(token.clone()), tech_key: String::new() })).unwrap();
+    other.tx.send(client::Command::SetIdentity(client::Identity { access: String::new(), company: None, tech_token: Some(token.clone()), tech_key: String::new() })).unwrap();
     other.tx.send(client::Command::Quit).unwrap();
-    let again = client::start_with(cfg.clone(), [14u8; 32], "Outro".into(), client::Identity { company: None, tech_token: Some(token), tech_key: String::new() });
+    let again = client::start_with(cfg.clone(), [14u8; 32], "Outro".into(), client::Identity { access: String::new(), company: None, tech_token: Some(token), tech_key: String::new() });
     assert!(matches!(wait(&again.rx, 10, |e| matches!(e, Event::LoggedIn { .. })), Some(Event::LoggedIn { user, .. }) if user == "ana"));
 
     // Quem não é técnico não consegue aparecer como "(técnico)".
@@ -558,6 +558,236 @@ fn companies_techs_and_help_requests() {
 
     // O histórico guarda qual técnico fez o acesso (quando a sessão abre e fecha).
     for c in [&tech, &cli, &bad, &again, &fake, &beto] {
+        let _ = c.tx.send(client::Command::Quit);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Organização: servidor fechado por código de acesso, pedido de entrada,
+/// aprovação e recusa pelo administrador, e o registro de tudo isso.
+#[test]
+fn organization_access_and_membership() {
+    use elo_proto::cert;
+    use elo_proto::ctrl::{Manage, Registration};
+    let port = 32000 + (std::process::id() % 1000) as u16;
+    let dir = std::env::temp_dir().join(format!("elo-e2e-organizacao-{port}"));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _srv = Server(Command::new(env!("CARGO_BIN_EXE_elo-server")).args(["--listen", &format!("127.0.0.1:{port}"), "--data", dir.to_str().unwrap(), "--no-tls"]).spawn().unwrap());
+    std::thread::sleep(Duration::from_millis(500));
+    let cfg = ServerCfg { address: format!("127.0.0.1:{port}"), tls: false, pin: String::new() };
+    let setup = std::fs::read_to_string(dir.join("primeiro-acesso.txt")).unwrap();
+    let code = setup.split_whitespace().find(|w| w.len() == 9 && w.contains('-')).expect("código no arquivo").to_string();
+
+    // Administrador e um computador que já usava o servidor antes de fechar.
+    let admin = client::start(cfg.clone(), [61u8; 32], "Notebook da Ana".into());
+    assert!(wait(&admin.rx, 10, |e| matches!(e, Event::Online { .. })).is_some());
+    admin.tx.send(client::Command::Login { user: "ana".into(), password: "s3nha-da-ana".into(), setup: Some(code), name: "Ana".into() }).unwrap();
+    assert!(wait(&admin.rx, 10, |e| matches!(e, Event::LoggedIn { .. })).is_some());
+    let old = client::start(cfg.clone(), [62u8; 32], "Recepção".into());
+    assert!(wait(&old.rx, 10, |e| matches!(e, Event::Online { .. })).is_some());
+    admin.tx.send(client::Command::Manage(Manage::CreateCompany { name: "Padaria".into() })).unwrap();
+    let Some(Event::Overview(o)) = wait(&admin.rx, 5, |e| matches!(e, Event::Overview(o) if !o.companies.is_empty())) else { panic!("empresa não apareceu") };
+    let company = o.companies[0].clone();
+
+    // Fecha o servidor: o código de acesso aparece para o administrador.
+    admin.tx.send(client::Command::Manage(Manage::SetOrg { name: "Suporte GuruFood".into(), private: true })).unwrap();
+    let Some(Event::Org(info)) = wait(&admin.rx, 5, |e| matches!(e, Event::Org(i) if i.private)) else { panic!("sem dados da organização") };
+    assert_eq!(info.name, "Suporte GuruFood");
+    assert_eq!(info.code.len(), 19, "{}", info.code);
+    let access = info.code.clone();
+
+    // Quem já usava continua, mesmo reconectando.
+    old.tx.send(client::Command::Quit).unwrap();
+    let old = client::start(cfg.clone(), [62u8; 32], "Recepção".into());
+    assert!(wait(&old.rx, 10, |e| matches!(e, Event::Online { .. })).is_some(), "computador antigo perdeu o acesso");
+
+    // Computador novo sem código: não ganha ID e para de tentar.
+    let new = client::start(cfg.clone(), [63u8; 32], "Notebook da Bia".into());
+    let got = wait(&new.rx, 10, |e| matches!(e, Event::Online { .. } | Event::AccessRequired { .. }));
+    assert!(matches!(&got, Some(Event::AccessRequired { org, wrong: false }) if org == "Suporte GuruFood"), "{got:?}");
+    // Código errado.
+    new.tx.send(client::Command::SetIdentity(client::Identity { access: "abcd-efgh-jkmn-pqrs".into(), ..Default::default() })).unwrap();
+    let got = wait(&new.rx, 10, |e| matches!(e, Event::Online { .. } | Event::AccessRequired { .. }));
+    assert!(matches!(got, Some(Event::AccessRequired { wrong: true, .. })), "{got:?}");
+    // Código certo (digitado de outro jeito): entra e vê a organização.
+    let bia_key = cert::new_secret();
+    let bia_pub = cert::to_hex(&cert::public_of(&bia_key));
+    new.tx.send(client::Command::SetIdentity(client::Identity { access: access.to_uppercase().replace('-', " "), tech_key: bia_pub.clone(), ..Default::default() })).unwrap();
+    assert!(wait(&new.rx, 10, |e| matches!(e, Event::Online { .. })).is_some(), "o código certo não entrou");
+    let Some(Event::Features(f)) = wait(&new.rx, 5, |e| matches!(e, Event::Features(_))) else { panic!("sem recursos") };
+    assert!(f.contains(&"org=Suporte GuruFood".to_string()) && f.contains(&"privado".to_string()), "{f:?}");
+
+    // Pedido de entrada: fica esperando; o administrador vê os dados.
+    let reg = |name: &str, email: &str, key: &str| client::Command::Register(Registration { name: name.into(), email: email.into(), phone: "11 99999-0000".into(), password: "s3nha-boa".into(), key: key.into() });
+    new.tx.send(reg("Bia Lima", "Bia@Exemplo.com", &bia_pub)).unwrap();
+    let Some(Event::Pending { user, token, .. }) = wait(&new.rx, 10, |e| matches!(e, Event::Pending { .. })) else { panic!("pedido não foi aceito") };
+    assert_eq!(user, "bia@exemplo.com");
+    assert!(wait(&admin.rx, 5, |e| matches!(e, Event::Org(i) if i.requests.iter().any(|r| r.user == user && r.name == "Bia Lima" && r.key == bia_pub))).is_some());
+    // Pedido repetido com o mesmo e-mail é recusado.
+    new.tx.send(reg("Outra Pessoa", "bia@exemplo.com", "")).unwrap();
+    assert!(wait(&new.rx, 5, |e| matches!(e, Event::Error(m) if m.contains("esperando aprovação"))).is_some());
+    // Aprovado: entra sozinho, com a chave do app anotada para a aprovação.
+    admin.tx.send(client::Command::Manage(Manage::Approve { user: user.clone(), admin: false })).unwrap();
+    assert!(matches!(wait(&new.rx, 10, |e| matches!(e, Event::LoggedIn { .. })), Some(Event::LoggedIn { user: u, token: t, admin: false, .. }) if u == user && t == token));
+    let Some(Event::Overview(o)) = wait(&admin.rx, 5, |e| matches!(e, Event::Overview(o) if o.techs.iter().any(|t| t.user == "bia@exemplo.com"))) else { panic!("Bia não virou técnica") };
+    assert!(o.techs.iter().find(|t| t.user == user).unwrap().keys.iter().any(|k| k.key == bia_pub));
+
+    // Recusa: quem pediu fica sabendo.
+    let caio = client::start_with(cfg.clone(), [64u8; 32], "Notebook do Caio".into(), client::Identity { access: access.clone(), ..Default::default() });
+    assert!(wait(&caio.rx, 10, |e| matches!(e, Event::Online { .. })).is_some());
+    caio.tx.send(reg("Caio Dias", "caio@exemplo.com", "")).unwrap();
+    assert!(wait(&caio.rx, 10, |e| matches!(e, Event::Pending { .. })).is_some());
+    admin.tx.send(client::Command::Manage(Manage::Reject { user: "caio@exemplo.com".into() })).unwrap();
+    assert!(wait(&caio.rx, 10, |e| matches!(e, Event::AuthError(m) if m.contains("recusado"))).is_some());
+
+    // Código trocado: o antigo não vale para computadores novos; quem entrou continua.
+    admin.tx.send(client::Command::Manage(Manage::NewOrgCode)).unwrap();
+    assert!(wait(&admin.rx, 5, |e| matches!(e, Event::Org(i) if i.code != access)).is_some());
+    let late = client::start_with(cfg.clone(), [65u8; 32], "Atrasado".into(), client::Identity { access: access.clone(), ..Default::default() });
+    assert!(matches!(wait(&late.rx, 10, |e| matches!(e, Event::Online { .. } | Event::AccessRequired { .. })), Some(Event::AccessRequired { wrong: true, .. })));
+    caio.tx.send(client::Command::Quit).unwrap();
+    let caio = client::start(cfg.clone(), [64u8; 32], "Notebook do Caio".into());
+    assert!(wait(&caio.rx, 10, |e| matches!(e, Event::Online { .. })).is_some(), "quem já entrou perdeu o acesso com o código novo");
+
+    // Elo Cliente entra pelo convite da empresa, sem o código.
+    let cli = client::start_with(cfg.clone(), [66u8; 32], "Caixa".into(), client::Identity { company: Some((company.id.clone(), company.key.clone())), ..Default::default() });
+    assert!(wait(&cli.rx, 10, |e| matches!(e, Event::Online { .. })).is_some(), "o convite não abriu o servidor fechado");
+
+    // O registro conta quem pediu, quem aprovou e quem foi barrado.
+    std::thread::sleep(Duration::from_millis(300));
+    let log = std::fs::read_to_string(dir.join("organizacao.jsonl")).unwrap();
+    for ev in ["servidor_fechado", "acesso_negado", "entrou_no_servidor", "pedido", "aprovado", "recusado", "codigo_trocado", "login"] {
+        assert!(log.contains(&format!("\"evento\":\"{ev}\"")), "falta {ev} no registro:\n{log}");
+    }
+    assert!(log.contains("11 99999-0000") && log.contains("Bia Lima"));
+    for c in [&admin, &old, &new, &caio, &late, &cli] {
+        let _ = c.tx.send(client::Command::Quit);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Provedor OpenID Connect de mentira (HTTP local): descoberta e chaves.
+fn fake_idp() -> (String, ring::signature::EcdsaKeyPair) {
+    use base64::Engine;
+    use ring::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, KeyPair};
+    let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    let rng = ring::rand::SystemRandom::new();
+    let pkcs8 = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &rng).unwrap();
+    let kp = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, pkcs8.as_ref(), &rng).unwrap();
+    let pt = kp.public_key().as_ref().to_vec();
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let issuer = format!("http://127.0.0.1:{}", l.local_addr().unwrap().port());
+    let iss = issuer.clone();
+    std::thread::spawn(move || {
+        use std::io::{BufRead, Write};
+        for s in l.incoming().flatten() {
+            let mut r = std::io::BufReader::new(s);
+            let mut line = String::new();
+            let _ = r.read_line(&mut line);
+            loop {
+                let mut h = String::new();
+                if r.read_line(&mut h).unwrap_or(0) <= 2 {
+                    break;
+                }
+            }
+            let path = line.split_whitespace().nth(1).unwrap_or("").to_string();
+            let body = if path.ends_with("/.well-known/openid-configuration") {
+                serde_json::json!({"issuer": iss, "authorization_endpoint": format!("{iss}/auth"), "token_endpoint": format!("{iss}/token"), "jwks_uri": format!("{iss}/jwks")}).to_string()
+            } else if path.ends_with("/jwks") {
+                serde_json::json!({"keys": [{"kty": "EC", "kid": "k1", "crv": "P-256", "x": b64.encode(&pt[1..33]), "y": b64.encode(&pt[33..65])}]}).to_string()
+            } else {
+                String::new()
+            };
+            let mut s = r.into_inner();
+            let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+        }
+    });
+    (issuer, kp)
+}
+
+fn id_token(kp: &ring::signature::EcdsaKeyPair, issuer: &str, sub: &str, email: &str, nonce: &str) -> String {
+    use base64::Engine;
+    let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let h = b64.encode(serde_json::json!({"alg": "ES256", "kid": "k1"}).to_string());
+    let c = b64.encode(serde_json::json!({"iss": issuer, "sub": sub, "aud": "elo-app", "exp": now + 300, "iat": now, "nonce": nonce, "email": email, "email_verified": true, "name": "Duda Reis"}).to_string());
+    let msg = format!("{h}.{c}");
+    let sig = kp.sign(&ring::rand::SystemRandom::new(), msg.as_bytes()).unwrap();
+    format!("{msg}.{}", b64.encode(sig.as_ref()))
+}
+
+/// Login pela conta da organização: pedido de entrada com nome e e-mail
+/// conferidos pelo provedor, aprovação, entrada direta depois, token
+/// repetido recusado, domínio fora da lista e "só pela conta da organização".
+#[test]
+fn organization_sso_login() {
+    use elo_proto::ctrl::{Manage, Registration, SsoConfig};
+    let port = 33000 + (std::process::id() % 1000) as u16;
+    let dir = std::env::temp_dir().join(format!("elo-e2e-sso-{port}"));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _srv = Server(Command::new(env!("CARGO_BIN_EXE_elo-server")).args(["--listen", &format!("127.0.0.1:{port}"), "--data", dir.to_str().unwrap(), "--no-tls"]).spawn().unwrap());
+    std::thread::sleep(Duration::from_millis(500));
+    let cfg = ServerCfg { address: format!("127.0.0.1:{port}"), tls: false, pin: String::new() };
+    let setup = std::fs::read_to_string(dir.join("primeiro-acesso.txt")).unwrap();
+    let code = setup.split_whitespace().find(|w| w.len() == 9 && w.contains('-')).expect("código no arquivo").to_string();
+    let (issuer, kp) = fake_idp();
+
+    let admin = client::start(cfg.clone(), [71u8; 32], "Notebook da Ana".into());
+    assert!(wait(&admin.rx, 10, |e| matches!(e, Event::Online { .. })).is_some());
+    admin.tx.send(client::Command::Login { user: "ana".into(), password: "s3nha-da-ana".into(), setup: Some(code), name: "Ana".into() }).unwrap();
+    assert!(wait(&admin.rx, 10, |e| matches!(e, Event::LoggedIn { .. })).is_some());
+    // Provedor que não responde é recusado na hora de configurar.
+    admin.tx.send(client::Command::Manage(Manage::SetSso(SsoConfig { issuer: "http://127.0.0.1:9".into(), client_id: "elo-app".into(), ..Default::default() }))).unwrap();
+    assert!(wait(&admin.rx, 10, |e| matches!(e, Event::Error(m) if m.contains("provedor"))).is_some());
+    let sso = SsoConfig { issuer: issuer.clone(), client_id: "elo-app".into(), domains: vec!["empresa.com.br".into()], label: "Entrar com a Empresa".into(), only_sso: true, ..Default::default() };
+    admin.tx.send(client::Command::Manage(Manage::SetSso(sso.clone()))).unwrap();
+    assert!(wait(&admin.rx, 10, |e| matches!(e, Event::Org(i) if i.sso.issuer == issuer)).is_some(), "configuração não chegou");
+
+    // Funcionária do suporte: o botão aparece; o login vira pedido de entrada.
+    let login = |c: &client::Control, sub: &str, email: &str| -> Event {
+        c.tx.send(client::Command::SsoStart).unwrap();
+        let Some(Event::Sso(s)) = wait(&c.rx, 10, |e| matches!(e, Event::Sso(_))) else { panic!("sem dados do provedor") };
+        assert_eq!((s.authorize.as_str(), s.client_id.as_str()), (format!("{issuer}/auth").as_str(), "elo-app"));
+        c.tx.send(client::Command::SsoLogin { id_token: id_token(&kp, &issuer, sub, email, &s.nonce) }).unwrap();
+        wait(&c.rx, 10, |e| matches!(e, Event::Pending { .. } | Event::LoggedIn { .. } | Event::AuthError(_))).expect("sem resposta ao login")
+    };
+    let duda = client::start(cfg.clone(), [72u8; 32], "Notebook da Duda".into());
+    assert!(wait(&duda.rx, 10, |e| matches!(e, Event::Online { .. })).is_some());
+    let Some(Event::Features(f)) = wait(&duda.rx, 5, |e| matches!(e, Event::Features(_))) else { panic!("sem recursos") };
+    assert!(f.contains(&"sso=Entrar com a Empresa".to_string()), "{f:?}");
+    let got = login(&duda, "duda-1", "Duda@Empresa.com.br");
+    assert!(matches!(&got, Event::Pending { user, name, .. } if user == "duda@empresa.com.br" && name == "Duda Reis"), "{got:?}");
+    assert!(wait(&admin.rx, 5, |e| matches!(e, Event::Org(i) if i.requests.iter().any(|r| r.user == "duda@empresa.com.br" && r.sso))).is_some());
+    admin.tx.send(client::Command::Manage(Manage::Approve { user: "duda@empresa.com.br".into(), admin: false })).unwrap();
+    assert!(wait(&duda.rx, 10, |e| matches!(e, Event::LoggedIn { user, .. } if user == "duda@empresa.com.br")).is_some(), "aprovada e não entrou");
+
+    // Outro computador da mesma pessoa: entra direto.
+    let duda2 = client::start(cfg.clone(), [73u8; 32], "Desktop da Duda".into());
+    assert!(wait(&duda2.rx, 10, |e| matches!(e, Event::Online { .. })).is_some());
+    assert!(matches!(login(&duda2, "duda-1", "duda@empresa.com.br"), Event::LoggedIn { .. }));
+    // Token repetido (nonce já usado) e e-mail de fora.
+    duda2.tx.send(client::Command::SsoLogin { id_token: id_token(&kp, &issuer, "duda-1", "duda@empresa.com.br", "qualquer") }).unwrap();
+    assert!(wait(&duda2.rx, 10, |e| matches!(e, Event::AuthError(m) if m.contains("conexão"))).is_some());
+    let intruso = client::start(cfg.clone(), [74u8; 32], "Intruso".into());
+    assert!(wait(&intruso.rx, 10, |e| matches!(e, Event::Online { .. })).is_some());
+    assert!(matches!(login(&intruso, "x-9", "x@gmail.com"), Event::AuthError(m) if m.contains("domínio")));
+    // Só pela conta da organização: pedido com senha recusado.
+    intruso.tx.send(client::Command::Register(Registration { name: "Fulano Tal".into(), email: "fulano@empresa.com.br".into(), phone: String::new(), password: "s3nha-boa".into(), key: String::new() })).unwrap();
+    assert!(wait(&intruso.rx, 5, |e| matches!(e, Event::Error(m) if m.contains("só pela conta"))).is_some());
+
+    // Aprovação automática: quem é do domínio já entra.
+    admin.tx.send(client::Command::Manage(Manage::SetSso(SsoConfig { auto_approve: true, ..sso }))).unwrap();
+    assert!(wait(&admin.rx, 10, |e| matches!(e, Event::Org(i) if i.sso.auto_approve)).is_some());
+    let edu = client::start(cfg.clone(), [75u8; 32], "Notebook do Edu".into());
+    assert!(wait(&edu.rx, 10, |e| matches!(e, Event::Online { .. })).is_some());
+    assert!(matches!(login(&edu, "edu-2", "edu@empresa.com.br"), Event::LoggedIn { user, .. } if user == "edu@empresa.com.br"));
+
+    std::thread::sleep(Duration::from_millis(300));
+    let log = std::fs::read_to_string(dir.join("organizacao.jsonl")).unwrap();
+    for ev in ["sso_configurado", "login_sso", "sso_recusado", "aprovado"] {
+        assert!(log.contains(&format!("\"evento\":\"{ev}\"")), "falta {ev} no registro:\n{log}");
+    }
+    for c in [&admin, &duda, &duda2, &intruso, &edu] {
         let _ = c.tx.send(client::Command::Quit);
     }
     let _ = std::fs::remove_dir_all(&dir);
@@ -629,7 +859,7 @@ fn only_approved_techs_reach_company_computers() {
     let cfg = ServerCfg { address: format!("127.0.0.1:{port}"), tls: false, pin: String::new() };
     let setup = std::fs::read_to_string(dir.join("primeiro-acesso.txt")).unwrap();
     let code = setup.split_whitespace().find(|w| w.len() == 9 && w.contains('-')).unwrap().to_string();
-    let tech = |seed: u8, secret: &[u8; 32]| client::start_with(cfg.clone(), [seed; 32], format!("Técnico {seed}"), client::Identity { company: None, tech_token: None, tech_key: cert::to_hex(&cert::public_of(secret)) });
+    let tech = |seed: u8, secret: &[u8; 32]| client::start_with(cfg.clone(), [seed; 32], format!("Técnico {seed}"), client::Identity { access: String::new(), company: None, tech_token: None, tech_key: cert::to_hex(&cert::public_of(secret)) });
 
     // Administrador: entra, cria a chave dos técnicos e os técnicos.
     let (admin_key, ca) = (cert::new_secret(), cert::new_secret());
@@ -667,7 +897,7 @@ fn only_approved_techs_reach_company_computers() {
     let beto_cert = cert::SignedCert::from_text(&bo.me.keys.iter().find(|k| k.key == beto_pub).unwrap().cert).unwrap();
 
     // Computador da empresa: convite com a chave dos técnicos.
-    let cli = client::start_with(cfg.clone(), [44u8; 32], "Recepção".into(), client::Identity { company: Some((company.id.clone(), company.key.clone())), tech_token: None, tech_key: String::new() });
+    let cli = client::start_with(cfg.clone(), [44u8; 32], "Recepção".into(), client::Identity { access: String::new(), company: Some((company.id.clone(), company.key.clone())), tech_token: None, tech_key: String::new() });
     let Some(Event::Online { id: cli_id }) = wait(&cli.rx, 10, |e| matches!(e, Event::Online { .. })) else { panic!() };
     let Some(Event::Company { ca: announced, .. }) = wait(&cli.rx, 10, |e| matches!(e, Event::Company { .. })) else { panic!("sem empresa") };
     assert_eq!(announced, cert::to_hex(&cert::public_of(&ca)));

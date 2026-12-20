@@ -1109,6 +1109,7 @@ impl EloApp {
 
     fn dialogs(&mut self, ctx: &egui::Context) {
         self.clients_dialogs(ctx);
+        self.access_dialog(ctx);
         self.fav_editor(ctx);
         // Pedidos de acesso (sem senha).
         if let Some(a) = self.asks.first_mut() {
@@ -1574,6 +1575,8 @@ impl EloApp {
                 }
                 theme::field_label(ui, t!("Impressão digital do certificado (servidor próprio autoassinado)"));
                 ui.add(egui::TextEdit::singleline(&mut self.settings.server.pin).font(theme::mono(11.0)).hint_text(t!("vazio = certificado público (Let's Encrypt, Cloudflare etc.)")).desired_width(f32::INFINITY));
+                theme::field_label(ui, t!("Código de acesso (servidor fechado de uma organização)"));
+                ui.add(egui::TextEdit::singleline(&mut self.settings.access).font(theme::mono(12.0)).hint_text(t!("vazio = servidor aberto")).desired_width(f32::INFINITY)).on_hover_text(t!("O administrador da organização passa este código. Sem ele, um servidor fechado não aceita este computador."));
             }
             }
             ui.add_space(6.0);

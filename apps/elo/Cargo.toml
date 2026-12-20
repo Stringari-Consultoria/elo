@@ -31,6 +31,8 @@ sha2 = { workspace = true }
 image = { workspace = true }
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 ed25519-dalek = "2"
+# Login pela conta da organização (PKCE).
+base64 = "0.22"
 # Terminal de texto do outro computador (como SSH): interpreta a saída dele.
 vt100 = "=0.16.2"
 

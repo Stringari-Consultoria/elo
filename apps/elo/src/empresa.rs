@@ -7,7 +7,7 @@
 use egui::{Align, Color32, CornerRadius, Layout, Margin, RichText, Sense, Stroke, Vec2};
 use elo_core::client::Command;
 use elo_core::net::ServerCfg;
-use elo_proto::ctrl::{DeviceEntry, Invite, Manage, pretty_id};
+use elo_proto::ctrl::{DeviceEntry, Invite, Manage, SsoConfig, pretty_id};
 use stringari_ui::icons::{self, Icon};
 use stringari_ui::theme::{self, Palette, pal};
 
@@ -38,6 +38,29 @@ pub struct ClientsUi {
     pub approve: Option<(String, String, String)>,
     /// Confirmar a criação de uma chave dos técnicos nova (troca a atual).
     pub new_ca: bool,
+    /// Configuração da organização sendo editada.
+    pub org_edit: Option<OrgEdit>,
+    /// Aprovar um pedido de entrada conferindo a chave: (usuário, nome, chave).
+    pub approve_member: Option<(String, String, String)>,
+}
+
+/// Organização: nome, servidor fechado e login pela conta dela.
+pub struct OrgEdit {
+    pub name: String,
+    pub private: bool,
+    pub sso: SsoConfig,
+    /// Domínios separados por vírgula.
+    pub domains: String,
+}
+
+/// Nome da organização anunciado pelo servidor.
+pub fn org_name(features: &[String]) -> Option<String> {
+    features.iter().find_map(|f| f.strip_prefix(elo_proto::ctrl::FEATURE_ORG)).map(str::to_string)
+}
+
+/// Texto do botão de login da organização, se o servidor tiver.
+pub fn sso_label(features: &[String]) -> Option<String> {
+    features.iter().find_map(|f| f.strip_prefix(elo_proto::ctrl::FEATURE_SSO)).map(str::to_string)
 }
 
 /// Situação de uma chave de técnico, para mostrar.
@@ -109,6 +132,27 @@ impl EloApp {
 
     pub fn tech_section(&mut self, ui: &mut egui::Ui, p: &Palette) {
         ui.label(RichText::new(t!("Conta de técnico")).font(theme::semibold(13.0)).color(p.text));
+        if let Some(t) = self.settings.tech.clone().filter(|t| t.pending) {
+            ui.horizontal(|ui| {
+                theme::dot(ui, p.warning, 8.0);
+                ui.label(RichText::new(format!("{} ({})", t.name, t.user)).size(12.5).color(p.text));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui.small_button(t!("Cancelar pedido")).clicked() {
+                        self.tech_logout();
+                    }
+                });
+            });
+            let org = org_name(&self.features).map(|n| t!(" ({})", n)).unwrap_or_default();
+            ui.add(egui::Label::new(RichText::new(t!("Pedido para entrar na organização{} enviado. Aguardando a aprovação de um administrador; você entra sozinho quando ele aprovar.", org)).size(11.5).color(p.warning)).wrap());
+            if let Some(k) = self.settings.tech_key() {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(t!("Chave deste computador:")).size(11.5).color(p.text2));
+                    ui.label(RichText::new(elo_proto::cert::fingerprint(&elo_proto::cert::public_of(&k))).font(theme::mono(11.5)).color(p.text));
+                });
+                ui.add(egui::Label::new(RichText::new(t!("O administrador pode pedir este código para conferir que o pedido é seu.")).size(11.5).color(p.muted)).wrap());
+            }
+            return;
+        }
         if let Some(t) = self.settings.tech.clone() {
             ui.horizontal(|ui| {
                 theme::dot(ui, if self.overview.is_some() { p.success } else { p.warning }, 8.0);
@@ -146,6 +190,31 @@ impl EloApp {
         if !self.features.iter().any(|f| f == "empresas") {
             ui.label(RichText::new(t!("O servidor em uso não tem contas de técnico (é de uma versão antiga ou está offline).")).size(11.5).color(p.muted));
             return;
+        }
+        // Servidor de uma organização: entrar pela conta dela ou pedir para participar.
+        if self.features.iter().any(|f| f == "organizacao") && !self.tech_form.needs_setup {
+            if let Some(n) = org_name(&self.features) {
+                ui.label(RichText::new(t!("Servidor da organização {}", n)).size(12.0).color(p.text2));
+            }
+            if let Some(label) = sso_label(&self.features) {
+                let waiting = self.sso_rx.is_some();
+                if ui.add_enabled(!self.tech_form.busy && !waiting, egui::Button::new(RichText::new(&label).strong())).on_hover_text(t!("Abre o login da organização no navegador")).clicked() {
+                    self.sso_login();
+                }
+                if waiting {
+                    ui.label(RichText::new(t!("Termine o login no navegador que abriu.")).size(11.5).color(p.muted));
+                }
+                ui.add_space(4.0);
+                ui.label(RichText::new(t!("Ou com e-mail e senha:")).size(11.5).color(p.muted));
+            }
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut self.tech_form.register, false, t!("Entrar"));
+                ui.selectable_value(&mut self.tech_form.register, true, t!("Pedir para participar"));
+            });
+            if self.tech_form.register {
+                self.register_form(ui, p);
+                return;
+            }
         }
         ui.label(RichText::new(t!("Para atender empresas: ver os computadores delas, os pedidos de ajuda e mandar convites do Elo Cliente.")).size(11.5).color(p.muted));
         let f = &mut self.tech_form;
@@ -186,6 +255,34 @@ impl EloApp {
         }
     }
 
+    /// Pedido para entrar na organização: quem é, para os registros.
+    fn register_form(&mut self, ui: &mut egui::Ui, p: &Palette) {
+        ui.add(egui::Label::new(RichText::new(t!("Um administrador da organização confere os seus dados e aprova a entrada. Nome, e-mail e telefone ficam nos registros do servidor, junto com os acessos que você fizer.")).size(11.5).color(p.muted)).wrap());
+        let f = &mut self.tech_form;
+        theme::field_label(ui, t!("Nome completo"));
+        ui.add(egui::TextEdit::singleline(&mut f.name).desired_width(f32::INFINITY));
+        ui.horizontal(|ui| {
+            let w = (ui.available_width() - 8.0) / 2.0;
+            ui.vertical(|ui| {
+                ui.set_width(w);
+                theme::field_label(ui, t!("E-mail (também é o usuário)"));
+                ui.add(egui::TextEdit::singleline(&mut f.email).desired_width(f32::INFINITY));
+            });
+            ui.vertical(|ui| {
+                ui.set_width(w);
+                theme::field_label(ui, t!("Telefone (opcional)"));
+                ui.add(egui::TextEdit::singleline(&mut f.phone).desired_width(f32::INFINITY));
+            });
+        });
+        theme::field_label(ui, t!("Senha"));
+        ui.add(egui::TextEdit::singleline(&mut f.password).password(true).hint_text(t!("8 caracteres ou mais")).desired_width(f32::INFINITY));
+        let ready = f.name.trim().chars().count() >= 3 && f.email.contains('@') && f.password.chars().count() >= 8;
+        let busy = f.busy;
+        if ui.add_enabled(ready && !busy, egui::Button::new(if busy { t!("Enviando…") } else { t!("Enviar pedido") })).clicked() {
+            self.tech_register();
+        }
+    }
+
     // ── Aba Clientes ──────────────────────────────────────────────────
 
     pub fn clients_page(&mut self, ui: &mut egui::Ui) {
@@ -204,6 +301,10 @@ impl EloApp {
                 });
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if admin && theme::secondary(ui, Some(Icon::Shield), t!("Técnicos")).clicked() {
+                        self.clients.techs_open = true;
+                    }
+                    let waiting = self.org.as_ref().map(|o| o.requests.len()).unwrap_or(0);
+                    if admin && waiting > 0 && theme::primary(ui, Some(Icon::Alert), &t!("Pedidos para participar ({})", waiting), None).clicked() {
                         self.clients.techs_open = true;
                     }
                     if theme::primary(ui, Some(Icon::Plus), t!("Nova empresa"), None).clicked() {
@@ -572,6 +673,10 @@ impl EloApp {
             let mut import = false;
             let mut export = false;
             let mut approve = None;
+            let org = self.org.clone();
+            let (mut edit_org, mut new_code, mut copy_code) = (false, false, false);
+            let mut approve_req: Option<(String, String, String)> = None;
+            let mut reject_req: Option<(String, String)> = None;
             let holder = self.settings.ca_secret().map(|k| elo_proto::cert::to_hex(&elo_proto::cert::public_of(&k)));
             let has_ca = !o.ca.is_empty() && holder.as_deref() == Some(o.ca.as_str());
             let ca_import = &mut self.ca_import;
@@ -607,6 +712,71 @@ impl EloApp {
                     }
                 });
                 ui.add_space(8.0);
+                // Organização: servidor fechado, código de acesso e login pela conta dela.
+                if let Some(org) = &org {
+                    egui::Frame::new().fill(p.sunken).corner_radius(CornerRadius::same(8)).inner_margin(Margin::same(10)).show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(if org.name.is_empty() { t!("Organização").to_string() } else { t!("Organização {}", org.name) }).font(theme::semibold(13.0)).color(p.text));
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                edit_org = ui.small_button(t!("Configurar…")).clicked();
+                            });
+                        });
+                        let state = if org.private { t!("Servidor fechado: só conecta quem tem o código de acesso, um convite de empresa ou uma conta da organização.") } else { t!("Servidor aberto: qualquer um com o endereço conecta (mas só os técnicos acessam os computadores das empresas).") };
+                        ui.add(egui::Label::new(RichText::new(state).size(11.5).color(if org.private { p.success } else { p.text2 })).wrap());
+                        if !org.code.is_empty() {
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new(t!("Código de acesso:")).size(11.5).color(p.text2));
+                                ui.label(RichText::new(&org.code).font(theme::mono(12.0)).color(p.text));
+                                copy_code = ui.small_button(t!("Copiar instruções")).on_hover_text(t!("Endereço do servidor e código, para mandar a quem vai entrar")).clicked();
+                                new_code = ui.small_button(t!("Trocar")).clicked();
+                            });
+                        }
+                        if org.sso.enabled() {
+                            let mut how = vec![t!("Login pela conta da organização: {}", org.sso.issuer)];
+                            if org.sso.only_sso {
+                                how.push(t!("só por ele").into());
+                            }
+                            if org.sso.auto_approve {
+                                how.push(t!("entrada automática").into());
+                            }
+                            ui.add(egui::Label::new(RichText::new(how.join(" · ")).size(11.5).color(p.text2)).wrap());
+                        }
+                    });
+                    if !org.requests.is_empty() {
+                        ui.add_space(8.0);
+                        ui.label(RichText::new(t!("Pedidos para participar ({})", org.requests.len())).font(theme::semibold(13.0)).color(p.text));
+                        for r in &org.requests {
+                            egui::Frame::new().fill(theme::alpha(p.warning, 0.10)).stroke(Stroke::new(1.0, theme::alpha(p.warning, 0.45))).corner_radius(CornerRadius::same(8)).inner_margin(Margin::symmetric(10, 8)).show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                ui.horizontal(|ui| {
+                                    // Nome à esquerda (cortado se for longo), botões à direita;
+                                    // os detalhes vão na linha de baixo, com a largura toda.
+                                    let w = (ui.available_width() - 190.0).max(80.0);
+                                    ui.scope(|ui| {
+                                        ui.set_max_width(w);
+                                        ui.add(egui::Label::new(RichText::new(&r.name).font(theme::semibold(12.5)).color(p.text)).truncate());
+                                    });
+                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                        if ui.small_button(t!("Recusar")).clicked() {
+                                            reject_req = Some((r.user.clone(), r.name.clone()));
+                                        }
+                                        if theme::primary(ui, Some(Icon::Check), t!("Aprovar"), None).clicked() {
+                                            approve_req = Some((r.user.clone(), r.name.clone(), r.key.clone()));
+                                        }
+                                    });
+                                });
+                                let phone = if r.phone.is_empty() { String::new() } else { format!(" · {}", r.phone) };
+                                ui.add(egui::Label::new(RichText::new(format!("{}{}", r.email, phone)).size(12.0).color(p.text)).wrap());
+                                let via = if r.sso { t!("pela conta da organização") } else { t!("com e-mail e senha") };
+                                let key = if r.key.is_empty() { String::new() } else { t!(" · chave {}", fp(&r.key)) };
+                                ui.add(egui::Label::new(RichText::new(t!("{} · de {} · {}{}", via, r.ip, ago(r.since), key)).size(11.0).color(p.text2)).wrap());
+                            });
+                            ui.add_space(4.0);
+                        }
+                    }
+                    ui.add_space(8.0);
+                }
                 for t in &o.techs {
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(format!("{} ({}){}", t.name, t.user, if t.admin { t!(" · administrador") } else { "" })).size(12.5).color(p.text));
@@ -616,6 +786,28 @@ impl EloApp {
                             }
                         });
                     });
+                    // Contato e como entrou (ficam nos registros da organização).
+                    if let Some(m) = org.as_ref().and_then(|g| g.members.iter().find(|m| m.user == t.user)) {
+                        let mut info = Vec::new();
+                        if !m.email.is_empty() && m.email != t.user {
+                            info.push(m.email.clone());
+                        }
+                        if !m.phone.is_empty() {
+                            info.push(m.phone.clone());
+                        }
+                        if m.sso {
+                            info.push(t!("conta da organização").into());
+                        }
+                        if !m.approved_by.is_empty() {
+                            info.push(t!("aprovado por {}", m.approved_by));
+                        }
+                        if !info.is_empty() {
+                            ui.horizontal(|ui| {
+                                ui.add_space(14.0);
+                                ui.label(RichText::new(info.join(" · ")).size(11.0).color(p.muted));
+                            });
+                        }
+                    }
                     if !o.ca.is_empty() {
                         for k in &t.keys {
                             let (ok, status) = key_status(k, &o.ca);
@@ -676,6 +868,31 @@ impl EloApp {
             if approve.is_some() {
                 self.clients.approve = approve;
             }
+            if edit_org && let Some(g) = &org {
+                self.clients.org_edit = Some(OrgEdit { name: g.name.clone(), private: g.private, sso: g.sso.clone(), domains: g.sso.domains.join(", ") });
+            }
+            if new_code {
+                self.clients.confirm = Some((t!("Trocar o código de acesso? O atual deixa de valer para computadores novos; os que já entraram continuam.").to_string(), Manage::NewOrgCode));
+            }
+            if copy_code && let Some(g) = &org {
+                let addr = self.invite_targets().first().map(|t| t.1.address.clone()).unwrap_or_default();
+                let who = if g.name.is_empty() { String::new() } else { format!(" ({})", g.name) };
+                let text = format!("Para entrar no servidor do Elo da organização{who}:\n1. Baixe o Elo: {DOWNLOAD}\n2. Em Configurações → Servidor, desligue \"Rodar o servidor neste computador\" e use o endereço: {addr}\n3. Código de acesso: {}\n4. Em Configurações → Conta de técnico, entre pela conta da organização ou peça para participar.", g.code);
+                ctx.copy_text(text);
+                self.toast(t!("Instruções com o endereço e o código copiadas. Mande só para quem deve entrar."));
+            }
+            if let Some((user, name)) = reject_req {
+                self.clients.confirm = Some((t!("Recusar o pedido de {}?", name), Manage::Reject { user }));
+            }
+            if let Some((user, name, key)) = approve_req {
+                if has_ca && !key.is_empty() {
+                    // Com a chave dos técnicos: confere o código da chave da pessoa.
+                    self.clients.approve_member = Some((user, name, key));
+                } else {
+                    self.manage(Manage::Approve { user, admin: false });
+                    self.toast(t!("Entrada de {} aprovada.", name));
+                }
+            }
             if let Some(user) = remove {
                 self.clients.confirm = Some((t!("Remover o técnico {}? Ele sai na hora de todos os apps.", user), Manage::DeleteTech { user }));
             }
@@ -706,6 +923,109 @@ impl EloApp {
                 self.clients.approve = None;
             } else if close {
                 self.clients.approve = None;
+            }
+        }
+        // Aprovar um pedido de entrada conferindo a chave do computador da pessoa.
+        if let Some((user, name, key)) = self.clients.approve_member.clone() {
+            let (mut both, mut only, mut close) = (false, false, false);
+            egui::Modal::new(egui::Id::unique("aprovar-pedido")).frame(frame).show(ctx, |ui| {
+                ui.set_width(460.0);
+                ui.label(RichText::new(t!("Aprovar a entrada de {}", name)).font(theme::semibold(16.0)).color(p.text));
+                ui.add_space(6.0);
+                ui.add(egui::Label::new(RichText::new(t!("Para que {} já acesse os computadores das empresas, aprove também a chave do computador dela: peça o código que aparece em Configurações → Conta de técnico e confira com este:", name)).size(12.5).color(p.text2)).wrap());
+                ui.add_space(6.0);
+                ui.label(RichText::new(fp(&key)).font(theme::mono(16.0)).color(p.text));
+                ui.add_space(6.0);
+                ui.add(egui::Label::new(RichText::new(t!("Se o código for diferente, alguém trocou a chave no caminho: aprove só a pessoa e não a chave.")).size(11.5).color(p.warning)).wrap());
+                ui.add_space(12.0);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    both = theme::primary(ui, Some(Icon::Check), t!("O código confere: aprovar"), None).clicked();
+                    only = theme::secondary(ui, None, t!("Aprovar só a pessoa")).clicked();
+                    close = theme::secondary(ui, None, t!("Cancelar")).clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape));
+                });
+            });
+            if both || only {
+                self.manage(Manage::Approve { user: user.clone(), admin: false });
+                if both {
+                    self.certify(&user, &name, &key);
+                }
+                self.toast(t!("Entrada de {} aprovada.", name));
+            }
+            if both || only || close {
+                self.clients.approve_member = None;
+            }
+        }
+        // Configuração da organização.
+        if let Some(e) = self.clients.org_edit.as_mut() {
+            let (mut ok, mut close) = (false, false);
+            egui::Modal::new(egui::Id::unique("organizacao")).frame(frame).show(ctx, |ui| {
+                ui.set_width(540.0);
+                // Quando rola, ocupa a altura toda da janela (senão fica baixinho e esconde os botões).
+                let max_h = (ctx.content_rect().height() - 120.0).max(240.0);
+                egui::ScrollArea::vertical().max_height(max_h).min_scrolled_height(max_h).show(ui, |ui| {
+                    ui.label(RichText::new(t!("Organização")).font(theme::semibold(16.0)).color(p.text));
+                    ui.add_space(6.0);
+                    theme::field_label(ui, t!("Nome"));
+                    ui.add(egui::TextEdit::singleline(&mut e.name).hint_text(t!("como aparece para quem entra (ex.: Suporte da Empresa)")).desired_width(f32::INFINITY));
+                    ui.add_space(4.0);
+                    ui.checkbox(&mut e.private, t!("Servidor fechado: só conecta quem tem o código de acesso"));
+                    if e.private {
+                        ui.add(egui::Label::new(RichText::new(t!("Também entram os computadores com convite de empresa e quem tem conta na organização. Ao fechar, os computadores que já usavam o servidor continuam: tire da lista (Clientes) os que você não reconhecer.")).size(11.5).color(p.muted)).wrap());
+                    }
+                    ui.add_space(8.0);
+                    ui.separator();
+                    ui.label(RichText::new(t!("Login pela conta da organização (OpenID Connect)")).font(theme::semibold(13.0)).color(p.text));
+                    ui.add(egui::Label::new(RichText::new(t!("Google Workspace, Microsoft 365 (Entra ID), Keycloak, Okta e outros. No provedor, crie um app do tipo \"aplicativo para computador\" (instalado), com retorno em http://127.0.0.1 (qualquer porta). A senha e a verificação em duas etapas ficam com o provedor.")).size(11.5).color(p.muted)).wrap());
+                    ui.horizontal(|ui| {
+                        if ui.small_button("Google").clicked() {
+                            e.sso.issuer = "https://accounts.google.com".into();
+                        }
+                        if ui.small_button("Microsoft").clicked() {
+                            e.sso.issuer = "https://login.microsoftonline.com/ID-DO-LOCATARIO/v2.0".into();
+                        }
+                    });
+                    theme::field_label(ui, t!("Emissor (issuer)"));
+                    ui.add(egui::TextEdit::singleline(&mut e.sso.issuer).font(theme::mono(11.5)).hint_text("https://…").desired_width(f32::INFINITY));
+                    theme::field_label(ui, t!("ID do cliente"));
+                    ui.add(egui::TextEdit::singleline(&mut e.sso.client_id).font(theme::mono(11.5)).desired_width(f32::INFINITY));
+                    theme::field_label(ui, t!("Segredo do cliente (só se o provedor exigir, como o Google)"));
+                    ui.add(egui::TextEdit::singleline(&mut e.sso.client_secret).font(theme::mono(11.5)).password(true).desired_width(f32::INFINITY));
+                    theme::field_label(ui, t!("Domínios de e-mail aceitos"));
+                    ui.add(egui::TextEdit::singleline(&mut e.domains).hint_text(t!("empresa.com.br, filial.com.br (vazio = qualquer conta do provedor)")).desired_width(f32::INFINITY));
+                    theme::field_label(ui, t!("Texto do botão"));
+                    ui.add(egui::TextEdit::singleline(&mut e.sso.label).hint_text(t!("Entrar com a conta da organização")).desired_width(f32::INFINITY));
+                    let no_domain = e.domains.split(',').all(|d| d.trim().is_empty());
+                    ui.add_enabled_ui(!no_domain, |ui| {
+                        ui.checkbox(&mut e.sso.auto_approve, t!("Quem é de um domínio aceito já entra, sem esperar aprovação"));
+                    });
+                    if no_domain {
+                        e.sso.auto_approve = false;
+                        if !e.sso.issuer.trim().is_empty() {
+                            ui.add(egui::Label::new(RichText::new(t!("Sem domínio, qualquer conta do provedor pode pedir para entrar (no Google, qualquer Gmail). Os pedidos continuam passando por você.")).size(11.5).color(p.warning)).wrap());
+                        }
+                    }
+                    ui.checkbox(&mut e.sso.only_sso, t!("Técnicos só entram pela conta da organização (administradores mantêm a senha, para emergências)"));
+                    ui.label(RichText::new(t!("Deixe o emissor vazio para desligar o login pela conta da organização.")).size(11.5).color(p.muted));
+                });
+                ui.add_space(12.0);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ok = theme::primary(ui, None, t!("Salvar"), None).clicked();
+                    close = theme::secondary(ui, None, t!("Cancelar")).clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape));
+                });
+            });
+            if ok {
+                let mut sso = e.sso.clone();
+                sso.domains = e.domains.split(',').map(|d| d.trim().to_string()).filter(|d| !d.is_empty()).collect();
+                let (name, private) = (e.name.trim().to_string(), e.private);
+                let old = self.org.as_ref().map(|o| o.sso.clone()).unwrap_or_default();
+                self.manage(Manage::SetOrg { name, private });
+                if sso != old {
+                    self.manage(Manage::SetSso(sso));
+                }
+                self.clients.org_edit = None;
+                self.toast(t!("Organização salva."));
+            } else if close {
+                self.clients.org_edit = None;
             }
         }
         // Trocar a chave dos técnicos.
@@ -748,6 +1068,41 @@ impl EloApp {
             } else if close {
                 self.clients.confirm = None;
             }
+        }
+    }
+
+    /// Servidor fechado da organização pediu o código de acesso.
+    pub fn access_dialog(&mut self, ctx: &egui::Context) {
+        let Some((org, wrong)) = self.access_prompt.clone() else { return };
+        let p = if self.settings.dark { theme::DARK } else { theme::LIGHT };
+        let frame = egui::Frame::new().fill(p.raised).stroke(Stroke::new(1.0, p.border)).corner_radius(CornerRadius::same(12)).inner_margin(Margin::same(22));
+        let (mut ok, mut close) = (false, false);
+        egui::Modal::new(egui::Id::unique("codigo-acesso")).frame(frame).show(ctx, |ui| {
+            ui.set_width(440.0);
+            let title = if org.is_empty() { t!("Servidor fechado").to_string() } else { t!("Servidor da organização {}", org) };
+            ui.label(RichText::new(title).font(theme::semibold(16.0)).color(p.text));
+            ui.add_space(6.0);
+            ui.add(egui::Label::new(RichText::new(t!("Este servidor só aceita computadores com o código de acesso da organização. Peça o código ao administrador dela.")).size(12.5).color(p.text2)).wrap());
+            if wrong {
+                ui.add(egui::Label::new(RichText::new(t!("O código informado não vale (pode ter sido trocado).")).size(12.0).color(p.danger)).wrap());
+            }
+            ui.add_space(8.0);
+            let r = ui.add(egui::TextEdit::singleline(&mut self.access_input).font(theme::mono(14.0)).hint_text("abcd-efgh-jkmn-pqrs").desired_width(f32::INFINITY));
+            r.request_focus();
+            ui.add_space(12.0);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let ready = elo_proto::ctrl::clean_code(&self.access_input).len() >= 8;
+                ok = ui.add_enabled(ready, egui::Button::new(t!("Conectar"))).clicked() || (ready && ui.input(|i| i.key_pressed(egui::Key::Enter)));
+                close = theme::secondary(ui, None, t!("Agora não")).clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape));
+            });
+        });
+        if ok {
+            self.settings.access = self.access_input.trim().to_string();
+            self.settings.save();
+            self.access_prompt = None;
+            self.send_identity();
+        } else if close {
+            self.access_prompt = None;
         }
     }
 

@@ -14,6 +14,7 @@ mod instance;
 mod mac;
 mod onboarding;
 mod settings;
+mod sso;
 mod store;
 mod term;
 mod tray;

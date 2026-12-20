@@ -419,6 +419,13 @@ pub struct EloApp {
     pub certified: Vec<(String, String)>,
     /// Chave dos técnicos colada para importar (outro administrador).
     pub ca_import: String,
+    /// Administrador: a organização dona do servidor e os pedidos de entrada.
+    pub org: Option<Box<elo_proto::ctrl::OrgInfo>>,
+    /// Servidor fechado pediu o código de acesso: (organização, o código mandado não valeu).
+    pub access_prompt: Option<(String, bool)>,
+    pub access_input: String,
+    /// Login pela conta da organização aberto no navegador (o token volta por aqui).
+    pub sso_rx: Option<Receiver<Result<String, String>>>,
 }
 
 /// Formulário de entrada do técnico.
@@ -431,6 +438,10 @@ pub struct TechForm {
     /// O servidor não tem técnicos: criar o administrador.
     pub needs_setup: bool,
     pub busy: bool,
+    /// Pedir para entrar na organização (em vez de entrar).
+    pub register: bool,
+    pub email: String,
+    pub phone: String,
 }
 
 impl EloApp {
@@ -512,6 +523,10 @@ impl EloApp {
             invite_input: String::new(),
             certified: Vec::new(),
             ca_import: String::new(),
+            org: None,
+            access_prompt: None,
+            access_input: String::new(),
+            sso_rx: None,
         };
         app.answer.set(app.server_cfg(), app.host_options());
         if !app.settings.onboarded && !app.client_mode() {
@@ -638,7 +653,28 @@ impl EloApp {
         self.settings.tech = None;
         self.settings.save();
         self.overview = None;
+        self.org = None;
         self.clients_open = false;
+    }
+
+    /// Pede para entrar na organização (nome, e-mail, telefone e senha).
+    pub fn tech_register(&mut self) {
+        let f = &mut self.tech_form;
+        f.busy = true;
+        let key = self.settings.tech_key().map(|k| elo_proto::cert::to_hex(&elo_proto::cert::public_of(&k))).unwrap_or_default();
+        let r = elo_proto::ctrl::Registration { name: f.name.trim().to_string(), email: f.email.trim().to_string(), phone: f.phone.trim().to_string(), password: f.password.clone(), key };
+        let _ = self.control.tx.send(Command::Register(r));
+    }
+
+    /// Entra pela conta da organização (abre o navegador quando o servidor responder).
+    pub fn sso_login(&mut self) {
+        self.tech_form.busy = true;
+        let _ = self.control.tx.send(Command::SsoStart);
+    }
+
+    /// Manda a identidade atual ao servidor (ex.: código de acesso novo).
+    pub fn send_identity(&mut self) {
+        let _ = self.control.tx.send(Command::SetIdentity(identity(&self.settings, self.client_mode())));
     }
 
     pub fn host_options(&self) -> HostOptions {
@@ -786,10 +822,10 @@ impl EloApp {
     /// Testa um servidor numa thread. `mine`: tem de ser este mesmo servidor
     /// (endereço público); senão, basta responder (servidor de outra pessoa).
     pub fn test_server(&mut self, cfg: ServerCfg, mine: bool) {
-        let (token, name) = (self.settings.token, self.settings.device_name.clone());
+        let (token, name, access) = (self.settings.token, self.settings.device_name.clone(), self.settings.access.trim().to_string());
         let (tx, rx) = channel();
         std::thread::spawn(move || {
-            let _ = tx.send(client::probe(&cfg, &token, &name));
+            let _ = tx.send(client::probe_with(&cfg, &token, &name, &access));
         });
         self.probe = Some((rx, mine));
         self.probe_result = None;
@@ -816,6 +852,7 @@ impl EloApp {
         self.control = self.answer.wire(client::start_with(self.server_cfg(), self.settings.token, self.settings.device_name.clone(), identity(&self.settings, self.client_mode())));
         self.status = Status::Connecting;
         self.overview = None;
+        self.org = None;
         self.help = None;
     }
 
@@ -836,6 +873,8 @@ impl EloApp {
                 s.set_retention_days(self.settings.local_server.retention_days);
             }
         }
+        // O código de acesso pode ter mudado junto com o endereço.
+        self.send_identity();
         let _ = self.control.tx.send(Command::Reconfigure(self.server_cfg()));
     }
 
@@ -897,8 +936,9 @@ impl EloApp {
                     }
                 }
                 Event::LoggedIn { user, name, admin, token } => {
-                    let first = self.settings.tech.as_ref().is_none_or(|t| t.user != user);
-                    self.settings.tech = Some(TechCfg { user, name: name.clone(), admin, token });
+                    let first = self.settings.tech.as_ref().is_none_or(|t| t.user != user || t.pending);
+                    self.sso_rx = None;
+                    self.settings.tech = Some(TechCfg { user, name: name.clone(), admin, token, pending: false });
                     self.settings.save();
                     self.tech_form = TechForm::default();
                     if first {
@@ -928,6 +968,47 @@ impl EloApp {
                         self.clients_open = false;
                     }
                     self.error(crate::i18n::tr_dyn(&m));
+                }
+                Event::AccessRequired { org, wrong } => {
+                    if !self.client_mode() {
+                        if self.access_prompt.is_none() {
+                            self.access_input = self.settings.access.clone();
+                        }
+                        self.access_prompt = Some((org, wrong));
+                        self.show_window(ctx);
+                    }
+                }
+                Event::Pending { user, name, token } => {
+                    let first = !self.settings.tech.as_ref().is_some_and(|t| t.pending && t.user == user);
+                    self.settings.tech = Some(TechCfg { user, name, admin: false, token, pending: true });
+                    self.settings.save();
+                    self.tech_form = TechForm::default();
+                    self.sso_rx = None;
+                    if first {
+                        self.toast(t!("Pedido enviado. Um administrador da organização precisa aprovar a sua entrada."));
+                    }
+                }
+                Event::Org(i) => {
+                    // Pedido de entrada novo: avisa o administrador.
+                    let old: Vec<String> = self.org.as_ref().map(|o| o.requests.iter().map(|r| r.user.clone()).collect()).unwrap_or_default();
+                    let fresh: Vec<String> = i.requests.iter().filter(|r| !old.contains(&r.user)).map(|r| t!("{} ({}) pediu para entrar na organização", r.name, r.email)).collect();
+                    if self.org.is_some() && !fresh.is_empty() {
+                        for t in fresh {
+                            self.toast(t);
+                        }
+                        self.show_window(ctx);
+                    }
+                    self.org = Some(i);
+                }
+                Event::Sso(s) => {
+                    let (tx, rx) = channel();
+                    let ctx2 = ctx.clone();
+                    std::thread::spawn(move || {
+                        let _ = tx.send(crate::sso::run(&s));
+                        ctx2.request_repaint();
+                    });
+                    self.sso_rx = Some(rx);
+                    self.toast(t!("Abrindo o login da organização no navegador…"));
                 }
                 Event::HelpStatus { taken_by } => {
                     if let Some(n) = &taken_by
@@ -960,6 +1041,7 @@ impl EloApp {
                     self.auto_certify();
                 }
                 Event::Error(m) => {
+                    self.tech_form.busy = false;
                     // Tentativa de reconexão: o computador ainda está voltando, sem alarde.
                     let retry = self.pending_connect.as_ref().is_some_and(|(t, _)| self.reconnects.iter().any(|r| &r.id == t));
                     self.pending_connect = None;
@@ -1042,6 +1124,19 @@ impl EloApp {
                     let (tx, rx) = channel();
                     let handle = session::host(self.server_cfg(), session, secret, from_id.clone(), from_name.clone(), self.host_options(), tx);
                     self.hosts.push(HostSession { session, from_id, from_name, handle, events: rx, started: false, sas: String::new(), with_password: false, temporary: false, permissions: self.settings.default_permissions, chat: Vec::new(), chat_input: String::new(), transfers: Vec::new(), ended: None, since: Instant::now(), chat_open: false, audio: true });
+                }
+            }
+        }
+        // Login da organização no navegador terminou.
+        if let Some(r) = self.sso_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            self.sso_rx = None;
+            match r {
+                Ok(id_token) => {
+                    let _ = self.control.tx.send(Command::SsoLogin { id_token });
+                }
+                Err(e) => {
+                    self.tech_form.busy = false;
+                    self.error(t!("Login da organização: {}", crate::i18n::tr_dyn(&e)));
                 }
             }
         }
@@ -1288,6 +1383,8 @@ fn identity(s: &Settings, client_mode: bool) -> client::Identity {
         company: s.company.as_ref().and_then(|c| c.decoded()).map(|i| (i.company, i.key)),
         tech_token: if client_mode { None } else { s.tech.as_ref().map(|t| t.token.clone()) },
         tech_key: s.tech_key().map(|k| elo_proto::cert::to_hex(&elo_proto::cert::public_of(&k))).unwrap_or_default(),
+        // O Elo Cliente entra pelo convite.
+        access: if client_mode { String::new() } else { s.access.trim().to_string() },
     }
 }
 

@@ -38,11 +38,81 @@ pub enum ToServer {
     CancelHelp,
     /// Técnico: gestão de empresas, computadores, técnicos e pedidos.
     Manage(Manage),
+    // Daqui para baixo: só para servidores que anunciam "organizacao".
+    /// Resposta ao `AccessRequired` (antes do `Welcome`): o código de acesso
+    /// da organização, o convite de empresa (Elo Cliente) e/ou o token de
+    /// uma conta da organização. Basta um valer.
+    Access { code: String, invite: Option<(String, String)>, tech_token: Option<String> },
+    /// Pedido para entrar na organização dona do servidor: vira conta de
+    /// técnico quando um administrador aprovar.
+    Register(Registration),
+    /// Entrar pela conta da organização (OAuth / OpenID Connect): pede os
+    /// dados do provedor e um `nonce` de uso único.
+    SsoStart,
+    /// Token de identidade (JWT) devolvido pelo provedor, com o `nonce` do `SsoStart`.
+    SsoLogin { id_token: String, key: String },
+}
+
+/// Login pela conta da organização (OpenID Connect), configurado pelo administrador.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct SsoConfig {
+    /// Emissor ("https://accounts.google.com", "https://login.microsoftonline.com/<locatário>/v2.0"...).
+    pub issuer: String,
+    pub client_id: String,
+    /// Segredo do cliente de "app instalado" (alguns provedores exigem; vai
+    /// para os apps, então não é segredo de verdade). Vazio = só PKCE.
+    pub client_secret: String,
+    /// Domínios de e-mail aceitos ("empresa.com.br"); vazio = qualquer um do provedor.
+    pub domains: Vec<String>,
+    /// Texto do botão ("Entrar com a conta Google").
+    pub label: String,
+    /// Quem entra pelo provedor (e é de um domínio aceito) já vira técnico,
+    /// sem esperar a aprovação.
+    pub auto_approve: bool,
+    /// Técnicos comuns só entram pelo provedor (administradores mantêm a
+    /// senha, para não ficarem trancados fora se o provedor cair).
+    pub only_sso: bool,
+}
+
+impl SsoConfig {
+    pub fn enabled(&self) -> bool {
+        !self.issuer.trim().is_empty() && !self.client_id.trim().is_empty()
+    }
+}
+
+/// O que o app precisa para abrir o login do provedor.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct SsoStart {
+    pub label: String,
+    pub authorize: String,
+    pub token: String,
+    pub client_id: String,
+    pub client_secret: String,
+    /// Vale uma vez, nesta conexão, por alguns minutos.
+    pub nonce: String,
+}
+
+/// Quem pede para entrar na organização (fica nos registros do servidor).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Registration {
+    pub name: String,
+    /// Também é o usuário da conta.
+    pub email: String,
+    pub phone: String,
+    pub password: String,
+    /// Chave pública deste app (hex): o administrador aprova junto com a pessoa.
+    pub key: String,
 }
 
 /// Recursos que o servidor anuncia logo depois do `Welcome` (no mesmo
 /// quadro; versões antigas do app ignoram os bytes a mais).
-pub const SERVER_FEATURES: &[&str] = &["empresas"];
+pub const SERVER_FEATURES: &[&str] = &["empresas", "organizacao"];
+/// Nome da organização dona do servidor ("org=Nome"), quando ela tem nome.
+pub const FEATURE_ORG: &str = "org=";
+/// O servidor só aceita quem tem o código de acesso da organização.
+pub const FEATURE_PRIVATE: &str = "privado";
+/// Login pela conta da organização ligado ("sso=texto do botão").
+pub const FEATURE_SSO: &str = "sso=";
 /// Prefixos de itens da lista de recursos que não são recursos: a versão do
 /// servidor e o endereço do código-fonte dele.
 pub const FEATURE_VERSION: &str = "versao=";
@@ -73,6 +143,61 @@ pub enum Manage {
     /// Administrador: certificado do técnico (`cert::SignedCert` em hex),
     /// assinado no app de quem tem a chave dos técnicos.
     Certify { user: String, cert: String },
+    // Daqui para baixo: só para servidores que anunciam "organizacao".
+    /// Administrador: nome da organização e se o servidor só aceita quem
+    /// tem o código de acesso (`private`).
+    SetOrg { name: String, private: bool },
+    /// Administrador: código de acesso novo (o antigo deixa de valer para
+    /// computadores novos; os que já entraram continuam).
+    NewOrgCode,
+    /// Administrador: aprova o pedido de entrada (`admin`: já como administrador).
+    Approve { user: String, admin: bool },
+    /// Administrador: recusa o pedido de entrada.
+    Reject { user: String },
+    /// Administrador: login pela conta da organização (vazio = desligado).
+    SetSso(SsoConfig),
+}
+
+/// Administradores: a organização dona do servidor.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct OrgInfo {
+    pub name: String,
+    pub private: bool,
+    /// Código de acesso ao servidor.
+    pub code: String,
+    /// Pedidos para entrar, mais antigos primeiro.
+    pub requests: Vec<JoinRequest>,
+    /// Contato das contas (as criadas à mão podem não ter).
+    pub members: Vec<Member>,
+    pub sso: SsoConfig,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct JoinRequest {
+    pub user: String,
+    pub name: String,
+    pub email: String,
+    pub phone: String,
+    /// Chave pública do app de quem pediu (hex).
+    pub key: String,
+    pub ip: String,
+    /// ID do computador de onde veio o pedido.
+    pub device: String,
+    pub since: u64,
+    /// Veio pela conta da organização (nome e e-mail conferidos pelo provedor).
+    pub sso: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Member {
+    pub user: String,
+    pub email: String,
+    pub phone: String,
+    /// Quem aprovou a entrada (vazio = conta criada por um administrador).
+    pub approved_by: String,
+    pub since: u64,
+    /// Entra pela conta da organização.
+    pub sso: bool,
 }
 
 /// O que o técnico vê no painel de clientes.
@@ -232,6 +357,19 @@ pub enum FromServer {
     /// Elo Cliente: situação do pedido de ajuda (`None` = na fila).
     HelpStatus { taken_by: Option<String> },
     Overview(Overview),
+    // Só para quem usou os recursos de "organizacao" (apps antigos ignoram).
+    /// Servidor de organização: este computador ainda não entrou. Mande
+    /// `Access` (no lugar do `Welcome`, que só vem depois).
+    AccessRequired { org: String },
+    /// Pedido de entrada guardado, aguardando um administrador. O `token`
+    /// passa a valer (`Resume`) quando o pedido for aprovado.
+    Pending { user: String, name: String, token: String },
+    /// O pedido foi aprovado: entre com o token do `Pending`.
+    Approved,
+    /// Administradores: a organização e os pedidos de entrada.
+    Org(OrgInfo),
+    /// Resposta ao `SsoStart`.
+    Sso(SsoStart),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -244,6 +382,13 @@ pub enum ErrorCode {
     Expired,
     /// Usuário ou senha do técnico errados (ou sem permissão).
     Auth,
+    /// Código de acesso da organização errado ou trocado.
+    Access,
+}
+
+/// Código de acesso como digitado: sem espaços nem traços, minúsculo.
+pub fn clean_code(s: &str) -> String {
+    s.chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>().to_lowercase()
 }
 
 /// Pacote mágico do Wake-on-LAN: 6 × 0xFF e 16 × o MAC.

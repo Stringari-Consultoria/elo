@@ -33,8 +33,9 @@ use tokio::net::TcpListener;
 use tokio::sync::{Mutex, mpsc, oneshot};
 
 mod gestao;
+mod oidc;
 
-use gestao::{CompanyRec, Gestao, TechRec};
+use gestao::{CompanyRec, Gestao, JoinRec, TechRec};
 
 trait Stream: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> Stream for T {}
@@ -146,6 +147,10 @@ struct State {
     /// Pedidos de ajuda abertos, por computador.
     help: Mutex<HashMap<String, HelpRequest>>,
     techs_online: Mutex<Vec<TechConn>>,
+    /// Quem pediu para entrar na organização e espera a aprovação (conexão e usuário).
+    waiting: Mutex<Vec<TechConn>>,
+    /// Provedor do login da organização (descoberta e chaves), guardado.
+    oidc: std::sync::Mutex<Option<oidc::Provider>>,
     /// Proxies que podem falar sem TLS e informar o IP real (além do próprio computador).
     proxies: Vec<(std::net::IpAddr, u8)>,
     /// Conexões abertas por IP (limite contra quem abre milhares).
@@ -346,11 +351,38 @@ impl State {
             if let Some(o) = self.overview(&user).await {
                 let _ = tx.try_send(FromServer::Overview(o));
             }
+            if let Some(i) = self.org_info(&user).await {
+                let _ = tx.try_send(FromServer::Org(i));
+            }
         }
     }
 
     fn save_gestao(&self, g: &Gestao) {
         g.save(&self.data);
+    }
+
+    /// Registro da organização (`organizacao.jsonl`): pedidos de entrada,
+    /// aprovações, entradas de técnicos, acessos negados e o servidor fechado.
+    async fn log_org(&self, mut line: serde_json::Value) {
+        line["quando"] = now_secs().into();
+        let p = self.data.join("organizacao.jsonl");
+        let _ = tokio::task::spawn_blocking(move || append_log(&p, &format!("{line}\n"))).await;
+    }
+
+    /// Administradores: a organização e os pedidos de entrada (`None` para os outros).
+    async fn org_info(&self, user: &str) -> Option<elo_proto::ctrl::OrgInfo> {
+        let g = self.gestao.lock().await;
+        if !g.tech(user)?.admin {
+            return None;
+        }
+        let mut requests: Vec<elo_proto::ctrl::JoinRequest> = g
+            .requests
+            .iter()
+            .map(|r| elo_proto::ctrl::JoinRequest { user: r.user.clone(), name: r.name.clone(), email: r.email.clone(), phone: r.phone.clone(), key: r.key.clone(), ip: r.ip.clone(), device: r.device.clone(), since: r.since, sso: !r.sso_sub.is_empty() })
+            .collect();
+        requests.sort_by_key(|r| r.since);
+        let members = g.techs.iter().map(|t| elo_proto::ctrl::Member { user: t.user.clone(), email: t.email.clone(), phone: t.phone.clone(), approved_by: t.approved_by.clone(), since: t.since, sso: !t.sso_sub.is_empty() }).collect();
+        Some(elo_proto::ctrl::OrgInfo { name: g.org.name.clone(), private: g.org.private, code: gestao::pretty_code(&g.org.code), requests, members, sso: g.org.sso.clone() })
     }
 
     async fn log_session(&self, line: serde_json::Value) {
@@ -420,6 +452,47 @@ async fn control(state: Arc<State>, s: BoxStream, peer: SocketAddr, token: [u8; 
     let name = short_text(&name);
     let os = short_text(&os);
     let key = format!("{:x}", Sha256::digest(token));
+    // Servidor fechado da organização: quem ainda não entrou mostra o código
+    // de acesso, um convite de empresa ou o token de uma conta, antes de ganhar ID.
+    let mut admit: Option<&str> = None;
+    {
+        let known_id = state.ids.lock().await.get(&key).cloned();
+        let (private, org, ok) = {
+            let g = state.gestao.lock().await;
+            (g.org.private, g.org.name.clone(), known_id.as_deref().is_some_and(|id| g.admitted(id)))
+        };
+        if private && !ok {
+            if write_msg(&mut wr, &FromServer::AccessRequired { org }).await.is_err() {
+                return;
+            }
+            let Ok(Ok(f)) = tokio::time::timeout(Duration::from_secs(30), read_frame(&mut rd)).await else { return };
+            let Ok(ToServer::Access { code, invite, tech_token }) = postcard::from_bytes::<ToServer>(&f) else { return };
+            // Contra quem tenta adivinhar o código (o código tem ~79 bits).
+            if !state.limits.lock().await.allow(&format!("acesso:{}", peer.ip()), 30) {
+                let _ = write_msg(&mut wr, &FromServer::Error { code: ErrorCode::RateLimited, message: "muitas tentativas, aguarde um minuto".into() }).await;
+                return;
+            }
+            let how = {
+                let mut g = state.gestao.lock().await;
+                if g.code_ok(&code) {
+                    Some("codigo")
+                } else if invite.as_ref().is_some_and(|(c, k)| g.companies.iter().any(|x| x.id == *c && x.key == *k)) {
+                    Some("convite")
+                } else if tech_token.as_deref().is_some_and(|t| g.by_token(t).is_some()) {
+                    Some("conta")
+                } else {
+                    None
+                }
+            };
+            if how.is_none() {
+                eprintln!("[organização] código de acesso errado de {peer}");
+                state.log_org(serde_json::json!({"evento": "acesso_negado", "computador": name, "ip": peer.ip().to_string()})).await;
+                let _ = write_msg(&mut wr, &FromServer::Error { code: ErrorCode::Access, message: "código de acesso inválido ou trocado: peça o código atual ao administrador da organização".into() }).await;
+                return;
+            }
+            admit = how;
+        }
+    }
     let mut new_id = false;
     let id = {
         let mut ids = state.ids.lock().await;
@@ -449,6 +522,15 @@ async fn control(state: Arc<State>, s: BoxStream, peer: SocketAddr, token: [u8; 
     if new_id {
         state.save_ids().await;
     }
+    if let Some(how) = admit {
+        {
+            let mut g = state.gestao.lock().await;
+            g.devices.entry(id.clone()).or_default().admitted = true;
+            state.save_gestao(&g);
+        }
+        eprintln!("[organização] {id} ({name}) entrou no servidor ({how})");
+        state.log_org(serde_json::json!({"evento": "entrou_no_servidor", "como": how, "id": id, "computador": name, "ip": peer.ip().to_string()})).await;
+    }
     let (tx, mut rx) = mpsc::channel::<FromServer>(OUTBOX);
     {
         let mut on = state.online.lock().await;
@@ -469,7 +551,8 @@ async fn control(state: Arc<State>, s: BoxStream, peer: SocketAddr, token: [u8; 
     }
     eprintln!("[+] {id} ({name}, {os}) de {peer}");
     // Welcome + recursos deste servidor (apps antigos ignoram o resto do quadro).
-    let welcome = postcard::to_stdvec(&FromServer::Welcome { id: id.clone() }).and_then(|mut v| postcard::to_stdvec(&server_features()).map(|f| {
+    let features = server_features(&state.gestao.lock().await.org);
+    let welcome = postcard::to_stdvec(&FromServer::Welcome { id: id.clone() }).and_then(|mut v| postcard::to_stdvec(&features).map(|f| {
         v.extend(f);
         v
     }));
@@ -482,6 +565,8 @@ async fn control(state: Arc<State>, s: BoxStream, peer: SocketAddr, token: [u8; 
     let conn: u64 = rand::thread_rng().r#gen();
     let mut tech: Option<(String, String)> = None;
     let mut token_h: Option<String> = None;
+    // Login pela conta da organização em andamento: o `nonce` entregue e quando.
+    let mut sso_nonce: Option<(String, Instant)> = None;
     let err = |code: ErrorCode, m: &str| {
         let _ = tx.try_send(FromServer::Error { code, message: m.into() });
     };
@@ -685,7 +770,7 @@ async fn control(state: Arc<State>, s: BoxStream, peer: SocketAddr, token: [u8; 
                     {
                         let mut g = state.gestao.lock().await;
                         let name = if display.trim().is_empty() { user.clone() } else { display.trim().to_string() };
-                        g.techs.push(TechRec { user: user.clone(), name, hash, admin: true, tokens: Vec::new(), token_seen: HashMap::new(), keys: Vec::new() });
+                        g.techs.push(TechRec { user: user.clone(), name, hash, admin: true, since: now_secs(), ..Default::default() });
                         state.save_gestao(&g);
                     }
                     *state.setup.lock().await = None;
@@ -694,6 +779,27 @@ async fn control(state: Arc<State>, s: BoxStream, peer: SocketAddr, token: [u8; 
                 } else {
                     if !has_techs {
                         let _ = tx.try_send(FromServer::NeedsSetup);
+                        continue;
+                    }
+                    // Pedido de entrada ainda não aprovado: mostra que está esperando.
+                    let pending = state.gestao.lock().await.requests.iter().find(|r| r.user == user).map(|r| (r.hash.clone(), r.name.clone()));
+                    if let Some((h, rname)) = pending {
+                        let pw = password.clone();
+                        let ok = tokio::task::spawn_blocking(move || gestao::verify_password(&h, &pw)).await.unwrap_or(false);
+                        if !ok {
+                            err(ErrorCode::Auth, "usuário ou senha incorretos");
+                            continue;
+                        }
+                        let token = gestao::random_text(32);
+                        {
+                            let mut g = state.gestao.lock().await;
+                            if let Some(r) = g.requests.iter_mut().find(|r| r.user == user) {
+                                r.token = gestao::token_hash(&token);
+                            }
+                            state.save_gestao(&g);
+                        }
+                        wait_approval(&state, conn, &tx, &user).await;
+                        let _ = tx.try_send(FromServer::Pending { user, name: rname, token });
                         continue;
                     }
                     let hash = state.gestao.lock().await.tech(&user).map(|t| t.hash.clone());
@@ -708,8 +814,18 @@ async fn control(state: Arc<State>, s: BoxStream, peer: SocketAddr, token: [u8; 
                     })
                     .await
                     .unwrap_or(false);
+                    let sso_only = {
+                        let g = state.gestao.lock().await;
+                        let admin = g.tech(&user).is_some_and(|t| t.admin);
+                        (g.org.sso.enabled() && g.org.sso.only_sso && !admin).then(|| sso_label(&g.org.sso))
+                    };
+                    if ok && let Some(label) = sso_only {
+                        err(ErrorCode::Auth, &format!("esta organização entra só pela conta dela: use o botão \"{label}\""));
+                        continue;
+                    }
                     if !ok {
                         eprintln!("[técnico] senha errada para {user:?} de {peer}");
+                        state.log_org(serde_json::json!({"evento": "senha_errada", "usuario": user, "id": id, "ip": peer.ip().to_string()})).await;
                         err(ErrorCode::Auth, "usuário ou senha incorretos");
                         continue;
                     }
@@ -733,6 +849,7 @@ async fn control(state: Arc<State>, s: BoxStream, peer: SocketAddr, token: [u8; 
                     me
                 };
                 let Some((user, name, admin)) = me else { continue };
+                state.log_org(serde_json::json!({"evento": "login", "usuario": user, "nome": name, "id": id, "ip": peer.ip().to_string()})).await;
                 token_h = Some(gestao::token_hash(&token));
                 enter_tech(&state, conn, &tx, &user, &name, admin, token).await;
                 tech = Some((user, name));
@@ -760,8 +877,190 @@ async fn control(state: Arc<State>, s: BoxStream, peer: SocketAddr, token: [u8; 
                         enter_tech(&state, conn, &tx, &user, &name, admin, token).await;
                         tech = Some((user, name));
                     }
-                    None => err(ErrorCode::Auth, "a entrada de técnico expirou: entre de novo com usuário e senha"),
+                    None => {
+                        // Pedido de entrada: continua esperando a aprovação.
+                        let req = state.gestao.lock().await.request_by_token(&token).map(|r| (r.user.clone(), r.name.clone()));
+                        match req {
+                            Some((user, rname)) => {
+                                wait_approval(&state, conn, &tx, &user).await;
+                                let _ = tx.try_send(FromServer::Pending { user, name: rname, token });
+                            }
+                            None => err(ErrorCode::Auth, "a entrada de técnico expirou: entre de novo com usuário e senha"),
+                        }
+                    }
                 }
+            }
+            ToServer::SsoStart => {
+                if !state.limits.lock().await.allow(&format!("sso:{}", peer.ip()), 10) {
+                    err(ErrorCode::RateLimited, "muitas tentativas de entrar; aguarde um minuto");
+                    continue;
+                }
+                let cfg = state.gestao.lock().await.org.sso.clone();
+                if !cfg.enabled() {
+                    err(ErrorCode::BadRequest, "a organização ainda não configurou o login pela conta dela");
+                    continue;
+                }
+                let st = state.clone();
+                let issuer = cfg.issuer.clone();
+                let p = match tokio::task::spawn_blocking(move || provider(&st, &issuer)).await {
+                    Ok(Ok(p)) => p,
+                    Ok(Err(e)) => {
+                        eprintln!("[organização] provedor de login: {e}");
+                        err(ErrorCode::BadRequest, &format!("o servidor não conseguiu falar com o provedor de login da organização: {e}"));
+                        continue;
+                    }
+                    Err(_) => continue,
+                };
+                let nonce = gestao::random_text(32);
+                sso_nonce = Some((nonce.clone(), Instant::now()));
+                let _ = tx.try_send(FromServer::Sso(elo_proto::ctrl::SsoStart { label: sso_label(&cfg), authorize: p.authorize, token: p.token, client_id: cfg.client_id.trim().to_string(), client_secret: cfg.client_secret.trim().to_string(), nonce }));
+            }
+            ToServer::SsoLogin { id_token, key } => {
+                if !state.limits.lock().await.allow(&format!("login:{}", peer.ip()), 10) {
+                    err(ErrorCode::RateLimited, "muitas tentativas de entrar; aguarde um minuto");
+                    continue;
+                }
+                // O nonce vale uma vez e por dez minutos.
+                let nonce = sso_nonce.take().filter(|(_, at)| at.elapsed() < Duration::from_secs(600)).map(|(n, _)| n).unwrap_or_default();
+                let cfg = state.gestao.lock().await.org.sso.clone();
+                if !cfg.enabled() {
+                    err(ErrorCode::BadRequest, "a organização ainda não configurou o login pela conta dela");
+                    continue;
+                }
+                let st = state.clone();
+                let checked = tokio::task::spawn_blocking(move || check_id_token(&st, &cfg, &id_token, &nonce)).await.unwrap_or_else(|_| Err("falha interna".into()));
+                let who = match checked {
+                    Ok(w) => w,
+                    Err(e) => {
+                        eprintln!("[organização] login pela conta da organização recusado de {peer}: {e}");
+                        state.log_org(serde_json::json!({"evento": "sso_recusado", "motivo": e, "id": id, "ip": peer.ip().to_string()})).await;
+                        err(ErrorCode::Auth, &e);
+                        continue;
+                    }
+                };
+                enum Outcome {
+                    In(String, String, bool, String),
+                    Wait(String, String, String),
+                }
+                let outcome = {
+                    let mut g = state.gestao.lock().await;
+                    let auto = g.org.sso.auto_approve;
+                    let now = now_secs();
+                    // A pessoa é a mesma do provedor (`sub`); o e-mail só liga uma
+                    // conta antiga que nunca entrou pelo provedor.
+                    let by_sub = g.techs.iter().position(|t| t.sso_sub == who.sub);
+                    let by_email = g.techs.iter().position(|t| t.user == who.email && t.sso_sub.is_empty());
+                    let out = if let Some(i) = by_sub.or(by_email) {
+                        let t = &mut g.techs[i];
+                        t.sso_sub = who.sub.clone();
+                        if t.email.is_empty() {
+                            t.email = who.email.clone();
+                        }
+                        let user = t.user.clone();
+                        new_entry(&mut g, &user, &key).map(|(u, n, a, tk)| Outcome::In(u, n, a, tk))
+                    } else if g.techs.iter().any(|t| t.user == who.email) {
+                        // Conta com esse e-mail já ligada a outra pessoa do provedor.
+                        None
+                    } else if let Some(r) = g.requests.iter_mut().find(|r| r.sso_sub == who.sub || r.user == who.email) {
+                        let token = gestao::random_text(32);
+                        r.token = gestao::token_hash(&token);
+                        r.sso_sub = who.sub.clone();
+                        Some(Outcome::Wait(r.user.clone(), r.name.clone(), token))
+                    } else if auto {
+                        g.techs.push(TechRec { user: who.email.clone(), name: who.name.clone(), email: who.email.clone(), approved_by: "login da organização".into(), since: now, sso_sub: who.sub.clone(), ..Default::default() });
+                        new_entry(&mut g, &who.email, &key).map(|(u, n, a, tk)| Outcome::In(u, n, a, tk))
+                    } else if g.requests.len() >= 100 {
+                        None
+                    } else {
+                        let token = gestao::random_text(32);
+                        let k = if elo_proto::cert::key_from_hex(&key).is_some() { key.clone() } else { String::new() };
+                        g.requests.push(JoinRec { user: who.email.clone(), name: who.name.clone(), email: who.email.clone(), key: k, token: gestao::token_hash(&token), ip: peer.ip().to_string(), device: id.clone(), since: now, sso_sub: who.sub.clone(), ..Default::default() });
+                        Some(Outcome::Wait(who.email.clone(), who.name.clone(), token))
+                    };
+                    state.save_gestao(&g);
+                    out
+                };
+                match outcome {
+                    Some(Outcome::In(user, name, admin, token)) => {
+                        state.log_org(serde_json::json!({"evento": "login_sso", "usuario": user, "nome": name, "email": who.email, "id": id, "ip": peer.ip().to_string()})).await;
+                        token_h = Some(gestao::token_hash(&token));
+                        enter_tech(&state, conn, &tx, &user, &name, admin, token).await;
+                        tech = Some((user, name));
+                        state.notify_techs().await;
+                    }
+                    Some(Outcome::Wait(user, name, token)) => {
+                        eprintln!("[organização] {user} pediu para entrar pela conta da organização (de {peer})");
+                        state.log_org(serde_json::json!({"evento": "pedido", "via": "sso", "usuario": user, "nome": name, "email": who.email, "id": id, "computador": name, "ip": peer.ip().to_string()})).await;
+                        wait_approval(&state, conn, &tx, &user).await;
+                        let _ = tx.try_send(FromServer::Pending { user, name, token });
+                        state.notify_techs().await;
+                    }
+                    None => err(ErrorCode::Auth, "não foi possível entrar: já existe uma conta com esse e-mail ligada a outra pessoa, ou há pedidos demais esperando aprovação"),
+                }
+            }
+            ToServer::Register(r) => {
+                if !state.limits.lock().await.allow_in(&format!("registro:{}", peer.ip()), 5, Duration::from_secs(3600)) {
+                    err(ErrorCode::RateLimited, "muitos pedidos de entrada vindos deste endereço; tente mais tarde");
+                    continue;
+                }
+                let rname = elo_proto::plain_text(&r.name, 80);
+                let email = gestao::norm_user(&elo_proto::plain_text(&r.email, 120));
+                let phone = short_text(&r.phone);
+                let email_ok = !email.contains(char::is_whitespace) && email.split_once('@').is_some_and(|(a, b)| !a.is_empty() && b.contains('.') && !b.starts_with('.') && !b.ends_with('.'));
+                if rname.chars().count() < 3 || !email_ok {
+                    err(ErrorCode::BadRequest, "informe o nome completo e um e-mail válido");
+                    continue;
+                }
+                if r.password.chars().count() < 8 {
+                    err(ErrorCode::BadRequest, "a senha precisa de 8 caracteres ou mais");
+                    continue;
+                }
+                let problem = {
+                    let g = state.gestao.lock().await;
+                    if g.org.sso.enabled() && g.org.sso.only_sso {
+                        Some("esta organização entra só pela conta dela: use o botão de login da organização")
+                    } else if g.techs.is_empty() {
+                        Some("este servidor ainda não tem administrador: crie primeiro a conta de administrador")
+                    } else if g.tech(&email).is_some() {
+                        Some("já existe uma conta com esse e-mail: entre com o e-mail e a senha")
+                    } else if g.requests.iter().any(|x| x.user == email) {
+                        Some("já há um pedido com esse e-mail esperando aprovação: entre com o e-mail e a senha para acompanhar")
+                    } else if g.requests.len() >= 100 {
+                        Some("há pedidos demais esperando aprovação; tente mais tarde")
+                    } else {
+                        None
+                    }
+                };
+                if let Some(p) = problem {
+                    err(ErrorCode::BadRequest, p);
+                    continue;
+                }
+                let pw = r.password.clone();
+                let Ok(Ok(hash)) = tokio::task::spawn_blocking(move || gestao::hash_password(&pw)).await else {
+                    err(ErrorCode::BadRequest, "não foi possível guardar a senha");
+                    continue;
+                };
+                let token = gestao::random_text(32);
+                let key = if elo_proto::cert::key_from_hex(&r.key).is_some() { r.key.clone() } else { String::new() };
+                let added = {
+                    let mut g = state.gestao.lock().await;
+                    // Outro pedido igual pode ter chegado enquanto a senha era guardada.
+                    let free = g.tech(&email).is_none() && !g.requests.iter().any(|x| x.user == email);
+                    if free {
+                        g.requests.push(JoinRec { user: email.clone(), name: rname.clone(), email: email.clone(), phone: phone.clone(), hash, key, token: gestao::token_hash(&token), ip: peer.ip().to_string(), device: id.clone(), since: now_secs(), sso_sub: String::new() });
+                        state.save_gestao(&g);
+                    }
+                    free
+                };
+                if !added {
+                    err(ErrorCode::BadRequest, "já há um pedido com esse e-mail esperando aprovação");
+                    continue;
+                }
+                eprintln!("[organização] {email} pediu para entrar (de {peer})");
+                state.log_org(serde_json::json!({"evento": "pedido", "usuario": email, "nome": rname, "email": email, "telefone": phone, "id": id, "computador": name, "ip": peer.ip().to_string()})).await;
+                wait_approval(&state, conn, &tx, &email).await;
+                let _ = tx.try_send(FromServer::Pending { user: email, name: rname, token });
+                state.notify_techs().await;
             }
             ToServer::Logout => {
                 if let (Some((user, _)), Some(h)) = (tech.take(), token_h.take()) {
@@ -801,7 +1100,7 @@ async fn control(state: Arc<State>, s: BoxStream, peer: SocketAddr, token: [u8; 
                     err(ErrorCode::Auth, "sua conta de técnico foi removida");
                     continue;
                 };
-                match manage(&state, &me, &me_name, admin, m).await {
+                match manage(&state, &me, &me_name, admin, &id, m).await {
                     Ok(true) => state.notify_techs().await,
                     Ok(false) => {
                         if let Some(o) = state.overview(&me).await {
@@ -816,6 +1115,7 @@ async fn control(state: Arc<State>, s: BoxStream, peer: SocketAddr, token: [u8; 
     }
     writer.abort();
     state.techs_online.lock().await.retain(|t| t.conn != conn);
+    state.waiting.lock().await.retain(|t| t.conn != conn);
     let gone = {
         let mut on = state.online.lock().await;
         let mut gone = false;
@@ -852,10 +1152,20 @@ async fn enter_tech(state: &Arc<State>, conn: u64, tx: &mpsc::Sender<FromServer>
     if let Some(o) = state.overview(user).await {
         let _ = tx.try_send(FromServer::Overview(o));
     }
+    if let Some(i) = state.org_info(user).await {
+        let _ = tx.try_send(FromServer::Org(i));
+    }
+}
+
+/// Esta conexão pediu para entrar na organização: recebe a aprovação ou a recusa.
+async fn wait_approval(state: &State, conn: u64, tx: &mpsc::Sender<FromServer>, user: &str) {
+    let mut w = state.waiting.lock().await;
+    w.retain(|x| x.conn != conn);
+    w.push(TechConn { conn, user: user.to_string(), tx: tx.clone() });
 }
 
 /// Uma ação do painel. `Ok(true)` = mudou algo (avisa todos os técnicos).
-async fn manage(state: &Arc<State>, me: &str, me_name: &str, admin: bool, m: Manage) -> Result<bool, String> {
+async fn manage(state: &Arc<State>, me: &str, me_name: &str, admin: bool, my_id: &str, m: Manage) -> Result<bool, String> {
     let need_admin = || if admin { Ok(()) } else { Err("só administradores podem fazer isso".to_string()) };
     let clean = |s: &str, max: usize| -> String { s.trim().chars().take(max).collect() };
     match m {
@@ -932,9 +1242,11 @@ async fn manage(state: &Arc<State>, me: &str, me_name: &str, admin: bool, m: Man
             let hash = tokio::task::spawn_blocking(move || gestao::hash_password(&password)).await.map_err(|e| e.to_string())??;
             let mut g = state.gestao.lock().await;
             let name = if name.trim().is_empty() { user.clone() } else { clean(&name, 80) };
-            g.techs.push(TechRec { user: user.clone(), name, hash, admin: is_admin, tokens: Vec::new(), token_seen: HashMap::new(), keys: Vec::new() });
+            g.techs.push(TechRec { user: user.clone(), name: name.clone(), hash, admin: is_admin, since: now_secs(), ..Default::default() });
             state.save_gestao(&g);
+            drop(g);
             eprintln!("[técnico] {me} criou a conta {user}");
+            state.log_org(serde_json::json!({"evento": "conta_criada", "usuario": user, "nome": name, "administrador": is_admin, "por": me})).await;
         }
         Manage::DeleteTech { user } => {
             need_admin()?;
@@ -952,7 +1264,9 @@ async fn manage(state: &Arc<State>, me: &str, me_name: &str, admin: bool, m: Man
                 let _ = t.tx.try_send(FromServer::Error { code: ErrorCode::Auth, message: "sua conta de técnico foi removida".into() });
             }
             on.retain(|t| t.user != user);
+            drop(on);
             eprintln!("[técnico] {me} removeu a conta {user}");
+            state.log_org(serde_json::json!({"evento": "conta_removida", "usuario": user, "por": me})).await;
         }
         Manage::SetPassword { user, password } => {
             // Trocar a própria senha exigiria a atual (quem achou o token não
@@ -1020,6 +1334,120 @@ async fn manage(state: &Arc<State>, me: &str, me_name: &str, admin: bool, m: Man
             if let Some(d) = state.online.lock().await.get(&device).and_then(|v| v.last()) {
                 let _ = d.tx.try_send(FromServer::HelpStatus { taken_by: Some(me_name.to_string()) });
             }
+        }
+        Manage::SetOrg { name, private } => {
+            need_admin()?;
+            let name = elo_proto::plain_text(&name, 80);
+            // Ao fechar: quem já usava o servidor continua (os que o
+            // administrador não reconhecer saem com "Tirar da lista").
+            let mut keep: Vec<String> = state.known.lock().await.keys().cloned().collect();
+            keep.push(my_id.to_string());
+            let was = {
+                let mut g = state.gestao.lock().await;
+                let was = g.org.private;
+                g.org.name = name.clone();
+                if g.org.code.is_empty() {
+                    g.org.code = gestao::org_code();
+                }
+                if private && !was {
+                    for id in &keep {
+                        g.devices.entry(id.clone()).or_default().admitted = true;
+                    }
+                }
+                g.org.private = private;
+                state.save_gestao(&g);
+                was
+            };
+            if private != was {
+                eprintln!("[organização] {me} {} o servidor", if private { "fechou" } else { "abriu" });
+                let mut line = serde_json::json!({"evento": if private { "servidor_fechado" } else { "servidor_aberto" }, "organizacao": name, "por": me});
+                if private {
+                    line["computadores_mantidos"] = keep.len().into();
+                }
+                state.log_org(line).await;
+            }
+        }
+        Manage::SetSso(c) => {
+            need_admin()?;
+            let mut c = elo_proto::ctrl::SsoConfig {
+                issuer: c.issuer.trim().trim_end_matches('/').chars().take(300).collect(),
+                client_id: c.client_id.trim().chars().take(300).collect(),
+                client_secret: c.client_secret.trim().chars().take(300).collect(),
+                domains: c.domains.iter().map(|d| d.trim().trim_start_matches('@').to_lowercase()).filter(|d| !d.is_empty() && d.contains('.')).take(20).collect(),
+                label: elo_proto::plain_text(&c.label, 60),
+                auto_approve: c.auto_approve,
+                only_sso: c.only_sso,
+            };
+            if c.enabled() && c.auto_approve && c.domains.is_empty() {
+                return Err("a entrada automática precisa de pelo menos um domínio de e-mail (sem domínio, qualquer conta do provedor entraria)".into());
+            }
+            if c.enabled() {
+                // Confere já: endereço errado aparece agora, não no primeiro login.
+                let st = state.clone();
+                let issuer = c.issuer.clone();
+                *st.oidc.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                tokio::task::spawn_blocking(move || provider(&st, &issuer)).await.map_err(|e| e.to_string())?.map_err(|e| format!("não consegui ler o provedor: {e}"))?;
+            } else {
+                c = elo_proto::ctrl::SsoConfig::default();
+            }
+            {
+                let mut g = state.gestao.lock().await;
+                g.org.sso = c.clone();
+                state.save_gestao(&g);
+            }
+            eprintln!("[organização] {me} {} o login pela conta da organização", if c.enabled() { "configurou" } else { "desligou" });
+            state.log_org(serde_json::json!({"evento": "sso_configurado", "emissor": c.issuer, "cliente": c.client_id, "dominios": c.domains, "aprovacao_automatica": c.auto_approve, "so_sso": c.only_sso, "por": me})).await;
+        }
+        Manage::NewOrgCode => {
+            need_admin()?;
+            {
+                let mut g = state.gestao.lock().await;
+                g.org.code = gestao::org_code();
+                state.save_gestao(&g);
+            }
+            state.log_org(serde_json::json!({"evento": "codigo_trocado", "por": me})).await;
+        }
+        Manage::Approve { user, admin: as_admin } => {
+            need_admin()?;
+            let r = {
+                let mut g = state.gestao.lock().await;
+                let i = g.requests.iter().position(|r| r.user == user).ok_or("esse pedido não existe mais")?;
+                if g.tech(&user).is_some() {
+                    return Err("já existe uma conta com esse e-mail".into());
+                }
+                let r = g.requests.remove(i);
+                let now = now_secs();
+                let mut t = TechRec { user: r.user.clone(), name: r.name.clone(), hash: r.hash.clone(), admin: as_admin, tokens: vec![r.token.clone()], token_seen: HashMap::from([(r.token.clone(), now)]), email: r.email.clone(), phone: r.phone.clone(), approved_by: me.to_string(), since: now, sso_sub: r.sso_sub.clone(), ..Default::default() };
+                t.note_key(&r.key, now);
+                g.techs.push(t);
+                state.save_gestao(&g);
+                r
+            };
+            eprintln!("[organização] {me} aprovou {user}");
+            state.log_org(serde_json::json!({"evento": "aprovado", "usuario": user, "nome": r.name, "email": r.email, "telefone": r.phone, "administrador": as_admin, "por": me})).await;
+            // Quem está esperando já entra.
+            let mut w = state.waiting.lock().await;
+            for x in w.iter().filter(|x| x.user == user) {
+                let _ = x.tx.try_send(FromServer::Approved);
+            }
+            w.retain(|x| x.user != user);
+        }
+        Manage::Reject { user } => {
+            need_admin()?;
+            let r = {
+                let mut g = state.gestao.lock().await;
+                let i = g.requests.iter().position(|r| r.user == user).ok_or("esse pedido não existe mais")?;
+                let r = g.requests.remove(i);
+                state.save_gestao(&g);
+                r
+            };
+            eprintln!("[organização] {me} recusou {user}");
+            state.log_org(serde_json::json!({"evento": "recusado", "usuario": user, "nome": r.name, "email": r.email, "por": me})).await;
+            let mut w = state.waiting.lock().await;
+            for x in w.iter().filter(|x| x.user == user) {
+                let _ = x.tx.try_send(FromServer::Error { code: ErrorCode::Auth, message: "seu pedido para entrar na organização foi recusado".into() });
+            }
+            w.retain(|x| x.user != user);
         }
     }
     Ok(true)
@@ -1128,7 +1556,19 @@ async fn join(state: Arc<State>, mut s: BoxStream, session: u64, secret: [u8; 16
             state.active.lock().await.remove(&session);
             eprintln!("[x] sessão {session:x}: {} bytes", a + b);
             let mut line = serde_json::json!({"sessao": format!("{session:x}"), "anfitriao": ids.0, "visualizador": ids.1, "inicio": start, "fim": now_secs(), "bytes": a + b});
+            // Quem acessou, para o registro: nome e IP do computador de quem
+            // pediu e, se foi um técnico, o nome e o contato da conta.
+            if let Some(k) = state.known.lock().await.get(&ids.1) {
+                line["nome_visualizador"] = k.name.clone().into();
+                line["ip_visualizador"] = k.ip.clone().into();
+            }
             if let Some(t) = ids.2 {
+                if let Some(r) = state.gestao.lock().await.tech(&t) {
+                    line["tecnico_nome"] = r.name.clone().into();
+                    if !r.email.is_empty() {
+                        line["tecnico_email"] = r.email.clone().into();
+                    }
+                }
                 line["tecnico"] = t.into();
             }
             state.log_session(line).await;
@@ -1324,11 +1764,66 @@ fn tls_config(cfg: &Config) -> std::io::Result<Option<(Arc<rustls::ServerConfig>
     Ok(Some((Arc::new(tls), fp)))
 }
 
+fn sso_label(c: &elo_proto::ctrl::SsoConfig) -> String {
+    if c.label.trim().is_empty() { "Entrar com a conta da organização".into() } else { c.label.trim().to_string() }
+}
+
+/// Provedor do login da organização: o guardado ou uma descoberta nova (bloqueia).
+fn provider(state: &State, issuer: &str) -> Result<oidc::Provider, String> {
+    let mut cache = state.oidc.lock().unwrap_or_else(|e| e.into_inner());
+    match cache.as_ref() {
+        Some(p) if p.issuer.trim_end_matches('/') == issuer.trim().trim_end_matches('/') && !p.stale() => Ok(p.clone()),
+        _ => {
+            let p = oidc::discover(issuer)?;
+            *cache = Some(p.clone());
+            Ok(p)
+        }
+    }
+}
+
+/// Confere o token de identidade (bloqueia: busca chaves novas se o provedor trocou).
+fn check_id_token(state: &State, cfg: &elo_proto::ctrl::SsoConfig, token: &str, nonce: &str) -> Result<oidc::Identity, String> {
+    let mut p = provider(state, &cfg.issuer)?;
+    if let Some(kid) = oidc::key_id(token).filter(|k| !k.is_empty() && !p.has_key(k)) {
+        p.refresh_keys()?;
+        if p.has_key(&kid) {
+            *state.oidc.lock().unwrap_or_else(|e| e.into_inner()) = Some(p.clone());
+        }
+    }
+    oidc::verify(token, &p, cfg.client_id.trim(), nonce, &cfg.domains, now_secs())
+}
+
+/// Entrada nova (token) na conta `user`, anotando a chave do app.
+fn new_entry(g: &mut Gestao, user: &str, key: &str) -> Option<(String, String, bool, String)> {
+    let token = gestao::random_text(32);
+    let now = now_secs();
+    let t = g.techs.iter_mut().find(|t| t.user == user)?;
+    let h = gestao::token_hash(&token);
+    t.tokens.push(h.clone());
+    t.token_seen.insert(h, now);
+    let n = t.tokens.len();
+    if n > 20 {
+        t.tokens.drain(..n - 20);
+    }
+    t.prune_tokens(now);
+    t.note_key(key, now);
+    Some((t.user.clone(), t.name.clone(), t.admin, token))
+}
+
 /// Recursos anunciados no `Welcome`, mais a versão e o endereço do código
 /// deste servidor (AGPL, seção 13: quem usa pela rede tem direito ao código).
 /// Apps antigos só procuram os recursos que conhecem e ignoram o resto.
-fn server_features() -> Vec<String> {
+fn server_features(org: &gestao::OrgRec) -> Vec<String> {
     let mut f: Vec<String> = elo_proto::ctrl::SERVER_FEATURES.iter().map(|s| s.to_string()).collect();
+    if !org.name.is_empty() {
+        f.push(format!("{}{}", elo_proto::ctrl::FEATURE_ORG, org.name));
+    }
+    if org.private {
+        f.push(elo_proto::ctrl::FEATURE_PRIVATE.to_string());
+    }
+    if org.sso.enabled() {
+        f.push(format!("{}{}", elo_proto::ctrl::FEATURE_SSO, sso_label(&org.sso)));
+    }
     f.push(format!("{}elo-server {}", elo_proto::ctrl::FEATURE_VERSION, elo_proto::build::describe(env!("CARGO_PKG_VERSION"))));
     f.push(format!("{}{}", elo_proto::ctrl::FEATURE_SOURCE, elo_proto::build::source_url()));
     f
@@ -1393,6 +1888,8 @@ impl Server {
             setup: Mutex::new(setup),
             help: Mutex::new(HashMap::new()),
             techs_online: Mutex::new(Vec::new()),
+            waiting: Mutex::new(Vec::new()),
+            oidc: std::sync::Mutex::new(None),
             proxies,
             conns: std::sync::Mutex::new(HashMap::new()),
             notify_queued: std::sync::atomic::AtomicBool::new(false),

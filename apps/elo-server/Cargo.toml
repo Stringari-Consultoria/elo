@@ -34,6 +34,11 @@ tokio-tungstenite = { version = "0.30", default-features = false, features = ["h
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 # Senhas dos técnicos.
 argon2 = "0.5"
+# Login pela conta da organização (OpenID Connect): descoberta e chaves do
+# provedor (HTTPS) e a assinatura do token de identidade.
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+ring = "0.17"
+base64 = "0.22"
 
 [dev-dependencies]
 elo-core = { workspace = true }
