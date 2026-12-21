@@ -1031,6 +1031,16 @@ impl EloApp {
         }
         let mut avail = ui.available_rect_before_wrap();
         avail.max.x -= reserve;
+        // Android: Voltar, Início e Recentes fixos embaixo, numa faixa só deles
+        // (não cobrem a barra do próprio aparelho, nem somem na tela cheia).
+        let android = v.os.starts_with("Android");
+        let nav_band = if android {
+            let band = egui::Rect::from_min_max(egui::pos2(avail.min.x, avail.max.y - NAV_BAND), avail.max);
+            avail.max.y = band.min.y;
+            Some(band)
+        } else {
+            None
+        };
         let scale = if v.fit { (avail.width() / w as f32).min(avail.height() / h as f32).min(1.0) } else { 1.0 / ctx.pixels_per_point() };
         let size = Vec2::new(w as f32 * scale, h as f32 * scale);
         let rect = egui::Rect::from_center_size(avail.center(), size);
@@ -1045,6 +1055,9 @@ impl EloApp {
         }
         if !v.permissions.control {
             ui.painter().text(rect.left_top() + Vec2::new(10.0, 10.0), Align2::LEFT_TOP, t!("Somente visualização (o outro lado desativou o controle)"), egui::FontId::proportional(13.0), Color32::from_rgb(255, 210, 120));
+        }
+        if let Some(band) = nav_band {
+            android_nav(ui, band, v);
         }
         // Escolhendo a área do print: nada vai para o outro computador.
         if v.shot.is_some() {
@@ -2441,6 +2454,41 @@ fn glass_frame(radius: u8, margin: Margin) -> egui::Frame {
         .corner_radius(CornerRadius::same(radius))
         .shadow(egui::Shadow { offset: [0, 10], blur: 30, spread: 0, color: Color32::from_black_alpha(120) })
         .inner_margin(margin)
+}
+
+/// Altura da faixa dos botões do Android embaixo da imagem.
+const NAV_BAND: f32 = 58.0;
+
+/// Botões de navegação do Android (Voltar, Início, Recentes), sempre à mão.
+/// Vão como teclas: Esc é Voltar, Home é Início e Alt+Tab abre os Recentes
+/// (o Elo do aparelho traduz cada uma na ação do sistema).
+fn android_nav(ui: &mut egui::Ui, band: egui::Rect, v: &ViewSession) {
+    let ctrl = v.permissions.control;
+    let denied = t!("O outro lado não liberou o controle");
+    let tap = |keys: &[Key]| {
+        for k in keys {
+            let _ = v.handle.cmd.send(Cmd::Input(Input::Key { key: *k, down: true }));
+        }
+        for k in keys.iter().rev() {
+            let _ = v.handle.cmd.send(Cmd::Input(Input::Key { key: *k, down: false }));
+        }
+    };
+    let pill = egui::Rect::from_center_size(band.center(), Vec2::new(3.0 * 36.0 + 2.0 * 22.0 + 2.0 * 14.0, 44.0));
+    ui.scope_builder(egui::UiBuilder::new().max_rect(pill).layout(Layout::left_to_right(Align::Center)), |ui| {
+        glass_frame(22, Margin::symmetric(14, 4)).show(ui, |ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(22.0, 0.0);
+            let buttons: [(Icon, String, &[Key]); 3] = [
+                (Icon::ArrowLeft, t!("Voltar").to_string(), &[Key::Escape]),
+                (Icon::Home, t!("Tela inicial").to_string(), &[Key::Home]),
+                (Icon::Layers, t!("Apps recentes").to_string(), &[Key::Alt, Key::Tab]),
+            ];
+            for (icon, tip, keys) in buttons {
+                if glass_icon(ui, icon, &tip, false, ctrl, None).on_disabled_hover_text(denied).clicked() {
+                    tap(keys);
+                }
+            }
+        });
+    });
 }
 
 /// Reflexo no alto de uma peça de vidro.

@@ -562,6 +562,8 @@ pub static EN: &[(&str, &str)] = &[
     ("Para acessar este computador sem ninguém do outro lado, defina uma senha fixa em Configurações.", "To access this computer with nobody on the other side, set a fixed password in Settings."),
     ("Pular", "Skip"),
     ("Voltar", "Back"),
+    ("Tela inicial", "Home screen"),
+    ("Apps recentes", "Recent apps"),
     ("Começar", "Start"),
     ("Continuar", "Continue"),
     ("Concluir", "Finish"),
