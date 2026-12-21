@@ -104,7 +104,7 @@ jobs:
             org.opencontainers.image.licenses=AGPL-3.0-only
 
   macos:
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     # Assinatura e notarização da Apple: só acontecem com estes secrets
     # configurados no repositório (veja o README). Sem eles, assinatura ad hoc.
     # Os secrets ficam só no passo do certificado: a compilação (centenas de
