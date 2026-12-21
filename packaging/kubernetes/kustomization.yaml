@@ -1,0 +1,23 @@
+# SPDX-FileCopyrightText: 2026 Gabriel Stringari
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Servidor do Elo no Kubernetes:   kubectl apply -k packaging/kubernetes
+# Veja o LEIA-ME.md desta pasta (versão fixa, atrás de Ingress/Cloudflare, backup).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: elo
+labels:
+  - pairs:
+      app.kubernetes.io/name: elo-server
+      app.kubernetes.io/part-of: elo
+    includeSelectors: true
+resources:
+  - namespace.yaml
+  - pvc.yaml
+  - deployment.yaml
+  - service.yaml
+images:
+  # "latest" + imagePullPolicy Always + --atualizacao reiniciar = atualização
+  # automática. Para fixar a versão, troque por newTag: "0.2.16" (por exemplo).
+  - name: ghcr.io/stringari-consultoria/elo-server
+    newTag: latest

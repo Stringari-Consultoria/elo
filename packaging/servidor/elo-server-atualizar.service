@@ -1,0 +1,21 @@
+# SPDX-FileCopyrightText: 2026 Gabriel Stringari
+# SPDX-License-Identifier: AGPL-3.0-only
+
+# Atualização automática do servidor do Elo. Baixa o manifesto assinado da
+# release, confere a assinatura (Ed25519) e o SHA-256 do pacote, espera não
+# haver sessões (até 3 horas) e instala; o serviço elo-server reinicia.
+# Disparado pelo timer (de madrugada) e pelo painel (botão "Atualizar agora").
+# Para desligar: sudo systemctl disable --now elo-server-atualizar.timer elo-server-atualizar.path
+[Unit]
+Description=Atualização do servidor do Elo
+Documentation=https://github.com/Stringari-Consultoria/elo#servidor
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/default/elo-server
+ExecStart=/usr/bin/elo-server --atualizar $ELO_SERVER_ARGS
+TimeoutStartSec=4h
+PrivateTmp=yes
+ProtectHome=yes

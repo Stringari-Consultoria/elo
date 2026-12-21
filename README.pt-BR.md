@@ -248,6 +248,16 @@ e o histórico (quem acessou quem, quando, duração e volume). O histórico é
 apagado depois do prazo configurado (90 dias por padrão; no servidor avulso,
 `--retencao-dias`).
 
+**No navegador:** todo servidor do Elo (embutido, avulso, Docker ou
+Kubernetes) também tem um painel web na mesma porta dos apps, em
+`https://<servidor>:21116/painel`. Atrás do Cloudflare Tunnel, o endereço é
+`https://seu-endereço/painel`. Só entram os técnicos **administradores** da
+organização, com usuário e senha. O painel mostra os computadores online, as
+sessões em andamento e as últimas, os técnicos, a organização, a versão e a
+atualização, e se atualiza sozinho a cada 5 segundos. No app, o botão **Abrir
+no navegador** do painel abre o do servidor embutido. Os logins no painel ficam
+no registro da organização. `/saude` responde a sondas de monitoramento.
+
 ### 3. Servidor avulso
 
 Para hospedar o servidor numa máquina dedicada (VPS, servidor da empresa,
@@ -259,6 +269,7 @@ Raspberry Pi), sem o app, use os pacotes `elo-server` da página de
 | Debian, Ubuntu (x86_64 ou ARM) | `elo-server_<versão>_amd64.deb` / `_arm64.deb` | `sudo apt install ./elo-server_<versão>_amd64.deb` |
 | Outras distros Linux | `elo-server-<versão>-linux-x86_64.tar.gz` / `-aarch64` | Extraia e rode `sudo ./instalar.sh` |
 | Docker (amd64, arm64) | `ghcr.io/stringari-consultoria/elo-server` | Veja abaixo |
+| Kubernetes | [`packaging/kubernetes`](packaging/kubernetes/LEIA-ME.md) (Kustomize) | `kubectl apply -k packaging/kubernetes` |
 | Windows / Windows Server | `elo-server-<versão>-windows-x64.zip` | Extraia; o `LEIA-ME.txt` mostra como iniciar com o Windows |
 | macOS | `elo-server-<versão>-macos.tar.gz` | Extraia; o `LEIA-ME.txt` traz o serviço do `launchd` |
 
@@ -275,13 +286,30 @@ journalctl -u elo-server               # registros
 sudo elo-server --impressao --data /var/lib/elo-server   # impressão digital de novo
 ```
 
+**Atualização automática:** o `.deb` e o `instalar.sh` ligam o
+`elo-server-atualizar.timer`. Todo dia de madrugada, ele baixa o manifesto da
+release, confere a assinatura Ed25519 e o SHA-256 do pacote, espera não haver
+sessões (até 3 horas) e instala. O servidor reinicia sozinho. O botão
+**Atualizar agora** do painel faz o mesmo na hora. O resultado aparece no
+painel.
+
+```sh
+systemctl list-timers elo-server-atualizar.timer      # próxima verificação
+journalctl -u elo-server-atualizar                     # o que aconteceu
+sudo systemctl disable --now elo-server-atualizar.timer elo-server-atualizar.path   # desligar
+```
+
 **Docker:**
 
 ```sh
 docker run -d --name elo-server --restart unless-stopped \
   -p 21116:21116 -v elo-dados:/dados ghcr.io/stringari-consultoria/elo-server
 docker exec elo-server elo-server --impressao --data /dados
+docker exec elo-server elo-server --primeiro-acesso --data /dados   # código do primeiro administrador
 ```
+
+No Docker, o painel avisa quando há versão nova. Para atualizar a imagem
+sozinho, use um atualizador de imagens como o Watchtower.
 
 Com o Cloudflare Tunnel no mesmo `docker compose`, nem é preciso publicar a
 porta: aponte o túnel para `https://elo-server:21116` (com **No TLS Verify**)
@@ -303,6 +331,16 @@ services:
 volumes:
   elo-dados:
 ```
+
+**Kubernetes:** os manifestos em
+[`packaging/kubernetes`](packaging/kubernetes/LEIA-ME.md) sobem o servidor
+com `kubectl apply -k packaging/kubernetes`: uma réplica, um volume para os
+dados, um Service `LoadBalancer` que mantém o IP real dos clientes, sondas em
+`/saude` e contêiner sem root e só de leitura. A atualização é automática: a
+imagem `latest` com `--atualizacao reiniciar` faz o servidor sair quando há
+versão nova e nenhuma sessão, e o Kubernetes sobe a imagem nova. O
+[LEIA-ME](packaging/kubernetes/LEIA-ME.md) mostra como fixar a versão e como
+usar Ingress ou Cloudflare.
 
 **À mão**, com qualquer um dos executáveis:
 

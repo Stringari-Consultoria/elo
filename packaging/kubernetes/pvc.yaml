@@ -1,0 +1,15 @@
+# SPDX-FileCopyrightText: 2026 Gabriel Stringari
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Dados do servidor: IDs, técnicos, empresas, certificado e histórico de
+# sessões. Faça backup deste volume (perder o certificado obriga a colar a
+# impressão digital de novo em todos os apps).
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: elo-server-dados
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 1Gi

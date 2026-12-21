@@ -32,8 +32,12 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::sync::{Mutex, mpsc, oneshot};
 
+pub mod atualizacao;
 mod gestao;
 mod oidc;
+mod painel;
+
+pub use atualizacao::UpdateMode;
 
 use gestao::{CompanyRec, Gestao, JoinRec, TechRec};
 
@@ -161,6 +165,23 @@ struct State {
     conns: std::sync::Mutex<HashMap<std::net::IpAddr, usize>>,
     /// Envio do painel aos técnicos já agendado.
     notify_queued: std::sync::atomic::AtomicBool,
+    /// Como o servidor está rodando (para o painel do navegador).
+    info: ServerInfo,
+    /// Última verificação de versão nova.
+    update: std::sync::Mutex<atualizacao::Status>,
+    /// Sessões abertas no painel do navegador: hash(cookie) → sessão.
+    panel: std::sync::Mutex<HashMap<String, painel::PanelSession>>,
+}
+
+/// Como o servidor está rodando, para o painel.
+struct ServerInfo {
+    listen: String,
+    /// "autoassinado", "certificado" ou "desligado".
+    tls: &'static str,
+    fingerprint: Option<String>,
+    /// Início (segundos desde 1970).
+    started: u64,
+    update: UpdateMode,
 }
 
 /// Conexões abertas ao mesmo tempo, no total e por IP (fora os proxies).
@@ -1725,14 +1746,16 @@ async fn join(state: Arc<State>, mut s: BoxStream, session: u64, secret: [u8; 16
 
 /// Decide entre WebSocket ("GET " no começo) e o protocolo direto (que começa
 /// com o tamanho do quadro: "GET " daria um quadro maior que o limite).
-async fn handle(state: Arc<State>, s: BoxStream, peer: SocketAddr) {
+async fn handle(state: Arc<State>, s: BoxStream, peer: SocketAddr, tls: bool) {
     use tokio::io::AsyncBufReadExt;
     let mut s = tokio::io::BufReader::with_capacity(16 * 1024, s);
-    let is_ws = match tokio::time::timeout(Duration::from_secs(15), s.fill_buf()).await {
-        Ok(Ok(b)) if !b.is_empty() => b.starts_with(b"GET "),
+    let (is_http, is_ws) = match tokio::time::timeout(Duration::from_secs(15), s.fill_buf()).await {
+        Ok(Ok(b)) if !b.is_empty() => (painel::is_http(b), b.starts_with(b"GET ")),
         _ => return,
     };
-    if is_ws {
+    if is_http {
+        painel::serve(state, s, peer, tls).await;
+    } else if is_ws {
         websocket(state, s, peer).await;
     } else {
         dispatch(state, Box::new(s), peer).await;
@@ -1850,6 +1873,8 @@ pub struct Config {
     /// Proxies que podem falar sem TLS e informar o IP real do cliente
     /// ("10.0.0.5" ou "172.16.0.0/12"). O próprio computador sempre pode.
     pub trusted_proxies: Vec<String>,
+    /// Como o servidor se atualiza (verificação de versão nova e painel).
+    pub update: UpdateMode,
 }
 
 /// Impressão digital SHA-256 (hex) de um certificado DER.
@@ -2002,6 +2027,11 @@ impl Server {
         }
         // Arquivo ilegível impede a subida: começar vazio apagaria os IDs e as empresas.
         let ids: HashMap<String, String> = gestao::load_json(&cfg.data.join("ids.json"))?;
+        let tls_label = match cfg.tls {
+            Tls::Off => "desligado",
+            Tls::SelfSigned => "autoassinado",
+            Tls::Files { .. } => "certificado",
+        };
         let (tls, fingerprint) = match tls_config(&cfg)? {
             Some((t, fp)) => (Some(tokio_rustls::TlsAcceptor::from(t)), fp),
             None => (None, None),
@@ -2022,6 +2052,7 @@ impl Server {
             gestao::remove_setup_file(&cfg.data);
             None
         };
+        let info = ServerInfo { listen: cfg.listen.clone(), tls: tls_label, fingerprint: fingerprint.clone(), started: now_secs(), update: cfg.update };
         let state = Arc::new(State {
             data: cfg.data,
             ids: Mutex::new(ids),
@@ -2042,6 +2073,9 @@ impl Server {
             proxies,
             conns: std::sync::Mutex::new(HashMap::new()),
             notify_queued: std::sync::atomic::AtomicBool::new(false),
+            info,
+            update: std::sync::Mutex::new(atualizacao::Status::default()),
+            panel: std::sync::Mutex::new(HashMap::new()),
         });
         Ok(Server { listener, tls, state, local_addr, fingerprint })
     }
@@ -2079,6 +2113,7 @@ impl Server {
             }
         }
         let _cleanup = Abort(cleanup);
+        let _updates = state.info.update.checks().then(|| Abort(tokio::spawn(update_loop(state.clone()))));
         loop {
             let (sock, peer) = match listener.accept().await {
                 Ok(x) => x,
@@ -2096,6 +2131,7 @@ impl Server {
             let tls = tls.clone();
             tokio::spawn(async move {
                 let _slot = slot;
+                let mut over_tls = false;
                 let s: BoxStream = match tls {
                     Some(acc) => {
                         // TLS começa com 0x16 (handshake). Sem TLS, só do próprio
@@ -2103,6 +2139,7 @@ impl Server {
                         let mut b = [0u8; 1];
                         let is_tls = matches!(tokio::time::timeout(Duration::from_secs(10), sock.peek(&mut b)).await, Ok(Ok(1))) && b[0] == 0x16;
                         if is_tls {
+                            over_tls = true;
                             match tokio::time::timeout(Duration::from_secs(10), acc.accept(sock)).await {
                                 Ok(Ok(t)) => Box::new(t),
                                 _ => return,
@@ -2117,10 +2154,58 @@ impl Server {
                     None if state.trusted(peer.ip()) => Box::new(sock),
                     None => return,
                 };
-                handle(state, s, peer).await;
+                handle(state, s, peer, over_tls).await;
             });
         }
     }
+}
+
+/// Verifica versão nova de 6 em 6 horas (a primeira, um minuto depois de
+/// subir). No contêiner (`--atualizacao reiniciar`), sai quando não há
+/// sessões para o orquestrador subir a imagem nova.
+async fn update_loop(state: Arc<State>) {
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    loop {
+        let s = tokio::task::spawn_blocking(atualizacao::check).await.unwrap_or_default();
+        if let Some(e) = &s.erro {
+            eprintln!("[atualização] não foi possível verificar: {e}");
+        }
+        let available = s.disponivel.clone();
+        *state.update.lock().unwrap_or_else(|e| e.into_inner()) = s;
+        let mut wait = Duration::from_secs(6 * 3600);
+        if let Some(v) = available {
+            eprintln!("[atualização] versão {v} disponível (esta é {})", atualizacao::CURRENT);
+            if state.info.update == UpdateMode::Restart && !recently_restarted_for(&state.data, &v) {
+                if state.active.lock().await.is_empty() {
+                    restart_for_update(state.clone(), v);
+                } else {
+                    // Espera as sessões acabarem.
+                    wait = Duration::from_secs(600);
+                }
+            }
+        }
+        tokio::time::sleep(wait).await;
+    }
+}
+
+/// Já reiniciou para esta versão há pouco (a imagem nova pode ainda não
+/// estar no registro: não reinicia em laço).
+fn recently_restarted_for(data: &Path, version: &str) -> bool {
+    let p = data.join(atualizacao::RESTART_FILE);
+    let same = std::fs::read_to_string(&p).is_ok_and(|v| v.trim() == version);
+    let recent = std::fs::metadata(&p).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|d| d < Duration::from_secs(6 * 3600));
+    same && recent
+}
+
+/// Sai do processo (o orquestrador reinicia o contêiner com a imagem nova).
+fn restart_for_update(state: Arc<State>, version: String) {
+    let _ = std::fs::write(state.data.join(atualizacao::RESTART_FILE), version.as_bytes());
+    eprintln!("[atualização] saindo para atualizar para {version}");
+    tokio::spawn(async move {
+        // Dá tempo de a resposta do painel sair.
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        std::process::exit(0);
+    });
 }
 
 /// Computador conectado ao servidor agora.

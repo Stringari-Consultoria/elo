@@ -252,6 +252,17 @@ the history (who accessed whom, when, duration and volume). The history is
 deleted after the configured period (90 days by default; on the standalone
 server, `--retencao-dias`).
 
+**In the browser:** every Elo server (built-in, standalone, Docker or
+Kubernetes) also has a web dashboard on the same port as the apps, at
+`https://<server>:21116/painel`. Behind Cloudflare Tunnel, the address is
+`https://your-address/painel`. Only the organization's **administrator**
+technicians can sign in, with username and password. The dashboard shows the
+computers online, the running and recent sessions, the technicians, the
+organization, the version and updates, and refreshes itself every 5 seconds. In
+the app, the dashboard's **Open in browser** button opens the built-in
+server's. Dashboard sign-ins are kept in the organization log. `/saude` answers
+monitoring probes.
+
 ### 3. Standalone server
 
 To host the server on a dedicated machine (VPS, company server, Raspberry Pi)
@@ -263,6 +274,7 @@ without the app, use the `elo-server` packages from the
 | Debian, Ubuntu (x86_64 or ARM) | `elo-server_<version>_amd64.deb` / `_arm64.deb` | `sudo apt install ./elo-server_<version>_amd64.deb` |
 | Other Linux distros | `elo-server-<version>-linux-x86_64.tar.gz` / `-aarch64` | Extract and run `sudo ./instalar.sh` |
 | Docker (amd64, arm64) | `ghcr.io/stringari-consultoria/elo-server` | See below |
+| Kubernetes | [`packaging/kubernetes`](packaging/kubernetes/LEIA-ME.md) (Kustomize) | `kubectl apply -k packaging/kubernetes` |
 | Windows / Windows Server | `elo-server-<version>-windows-x64.zip` | Extract; `LEIA-ME.txt` shows how to start it with Windows |
 | macOS | `elo-server-<version>-macos.tar.gz` | Extract; `LEIA-ME.txt` has the `launchd` service |
 
@@ -279,13 +291,30 @@ journalctl -u elo-server               # logs
 sudo elo-server --impressao --data /var/lib/elo-server   # print the fingerprint again
 ```
 
+**Automatic updates:** the `.deb` and `instalar.sh` turn on
+`elo-server-atualizar.timer`. Every night it downloads the release manifest,
+checks the Ed25519 signature and the package's SHA-256, waits until no session
+is running (up to 3 hours) and installs. The server restarts on its own. The
+dashboard's **Update now** button does the same right away. The result shows up
+in the dashboard.
+
+```sh
+systemctl list-timers elo-server-atualizar.timer      # next check
+journalctl -u elo-server-atualizar                     # what happened
+sudo systemctl disable --now elo-server-atualizar.timer elo-server-atualizar.path   # turn off
+```
+
 **Docker:**
 
 ```sh
 docker run -d --name elo-server --restart unless-stopped \
   -p 21116:21116 -v elo-dados:/dados ghcr.io/stringari-consultoria/elo-server
 docker exec elo-server elo-server --impressao --data /dados
+docker exec elo-server elo-server --primeiro-acesso --data /dados   # first administrator's code
 ```
+
+On Docker, the dashboard tells you when there is a new version. To update the
+image automatically, use an image updater such as Watchtower.
 
 With Cloudflare Tunnel in the same `docker compose`, you don't even need to
 publish the port: point the tunnel to `https://elo-server:21116` (with **No
@@ -308,6 +337,16 @@ services:
 volumes:
   elo-dados:
 ```
+
+**Kubernetes:** the manifests in
+[`packaging/kubernetes`](packaging/kubernetes/LEIA-ME.md) deploy the server
+with `kubectl apply -k packaging/kubernetes`: one replica, a data volume, a
+`LoadBalancer` Service that keeps clients' real IPs, probes on `/saude` and a
+non-root, read-only container. Updates are automatic: the `latest` image with
+`--atualizacao reiniciar` makes the server exit when there is a new version and
+no session running, and Kubernetes starts the new image. The
+[LEIA-ME](packaging/kubernetes/LEIA-ME.md) (in Portuguese) shows how to pin
+the version and how to use an Ingress or Cloudflare.
 
 **By hand**, with any of the executables:
 

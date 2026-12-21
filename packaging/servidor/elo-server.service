@@ -9,7 +9,9 @@ Wants=network-online.target
 
 [Service]
 EnvironmentFile=-/etc/default/elo-server
-ExecStart=/usr/bin/elo-server $ELO_SERVER_ARGS
+# A atualização automática fica no elo-server-atualizar.timer (o servidor
+# só verifica e mostra no painel; quem instala é o serviço de atualização).
+ExecStart=/usr/bin/elo-server --atualizacao systemd $ELO_SERVER_ARGS
 # Usuário próprio e temporário; os dados ficam em /var/lib/elo-server.
 DynamicUser=yes
 StateDirectory=elo-server

@@ -270,7 +270,7 @@ fn tls_with_pinned_certificate() {
 #[test]
 fn background_server_restarts_on_same_port() {
     let dir = std::env::temp_dir().join(format!("elo-bg-{}", std::process::id()));
-    let cfg = |listen: String| elo_server::Config { listen, data: dir.clone(), tls: elo_server::Tls::SelfSigned, retention_days: 90, trusted_proxies: Vec::new() };
+    let cfg = |listen: String| elo_server::Config { listen, data: dir.clone(), tls: elo_server::Tls::SelfSigned, retention_days: 90, trusted_proxies: Vec::new(), update: elo_server::UpdateMode::Off };
     let bg = elo_server::Background::start(cfg("127.0.0.1:0".into())).unwrap();
     assert!(bg.running());
     let port = bg.local_addr.port();
@@ -298,7 +298,7 @@ fn background_server_restarts_on_same_port() {
 #[test]
 fn websocket_like_cloudflare_tunnel() {
     let dir = std::env::temp_dir().join(format!("elo-ws-{}", std::process::id()));
-    let bg = elo_server::Background::start(elo_server::Config { listen: "127.0.0.1:0".into(), data: dir.clone(), tls: elo_server::Tls::SelfSigned, retention_days: 90, trusted_proxies: Vec::new() }).unwrap();
+    let bg = elo_server::Background::start(elo_server::Config { listen: "127.0.0.1:0".into(), data: dir.clone(), tls: elo_server::Tls::SelfSigned, retention_days: 90, trusted_proxies: Vec::new(), update: elo_server::UpdateMode::Off }).unwrap();
     let port = bg.local_addr.port();
     let fp = bg.fingerprint.clone().unwrap();
     let direct = ServerCfg { address: format!("127.0.0.1:{port}"), tls: true, pin: fp.clone() };
@@ -375,7 +375,7 @@ fn session_log_retention() {
     let nova = agora - 86_400;
     std::fs::write(dir.join("sessoes.jsonl"), format!("{{\"anfitriao\":\"111111111\",\"visualizador\":\"222222222\",\"inicio\":{velha},\"fim\":{velha},\"bytes\":1}}\n{{\"anfitriao\":\"333333333\",\"visualizador\":\"444444444\",\"inicio\":{nova},\"fim\":{nova},\"bytes\":2}}\n")).unwrap();
     // Na subida, com 90 dias: some só a de 100 dias atrás.
-    let bg = elo_server::Background::start(elo_server::Config { listen: "127.0.0.1:0".into(), data: dir.clone(), tls: elo_server::Tls::SelfSigned, retention_days: 90, trusted_proxies: Vec::new() }).unwrap();
+    let bg = elo_server::Background::start(elo_server::Config { listen: "127.0.0.1:0".into(), data: dir.clone(), tls: elo_server::Tls::SelfSigned, retention_days: 90, trusted_proxies: Vec::new(), update: elo_server::UpdateMode::Off }).unwrap();
     let ids: Vec<String> = bg.stats().recent.iter().map(|x| x.host_id.clone()).collect();
     assert_eq!(ids, vec!["333333333".to_string()]);
     // Prazo menor que a idade da que sobrou: o histórico fica vazio.
@@ -395,7 +395,7 @@ fn wake_on_lan_relay() {
     use elo_proto::ctrl::{FromServer, ToServer};
     use elo_proto::frame::{read_frame, write_frame};
     let dir = std::env::temp_dir().join(format!("elo-wol-{}", std::process::id()));
-    let bg = elo_server::Background::start(elo_server::Config { listen: "127.0.0.1:0".into(), data: dir.clone(), tls: elo_server::Tls::SelfSigned, retention_days: 90, trusted_proxies: Vec::new() }).unwrap();
+    let bg = elo_server::Background::start(elo_server::Config { listen: "127.0.0.1:0".into(), data: dir.clone(), tls: elo_server::Tls::SelfSigned, retention_days: 90, trusted_proxies: Vec::new(), update: elo_server::UpdateMode::Off }).unwrap();
     let cfg = ServerCfg { address: format!("127.0.0.1:{}", bg.local_addr.port()), tls: true, pin: bg.fingerprint.clone().unwrap() };
     // O computador que vai ser desligado se apresenta com o MAC dele e sai.
     let mut c = elo_core::net::connect(&cfg).unwrap();
@@ -1012,6 +1012,151 @@ fn only_approved_techs_reach_company_computers() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Pedido HTTP simples (uma conexão por pedido): (status, cabeçalhos em minúsculas, corpo).
+fn http(port: u16, method: &str, path: &str, headers: &[(&str, &str)], body: &str) -> (u16, String, String) {
+    use std::io::{Read, Write};
+    let mut c = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    let mut req = format!("{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\nContent-Length: {}\r\n", body.len());
+    for (k, v) in headers {
+        req.push_str(&format!("{k}: {v}\r\n"));
+    }
+    req.push_str("\r\n");
+    req.push_str(body);
+    c.write_all(req.as_bytes()).unwrap();
+    let mut out = String::new();
+    c.read_to_string(&mut out).unwrap();
+    let (head, body) = out.split_once("\r\n\r\n").unwrap_or((&out, ""));
+    let status = head.split_whitespace().nth(1).and_then(|s| s.parse().ok()).unwrap_or(0);
+    (status, head.to_ascii_lowercase(), body.to_string())
+}
+
+/// Painel no navegador: na mesma porta dos apps, só administradores entram,
+/// as ações exigem o cabeçalho do painel e a verificação de versão nova usa o
+/// manifesto assinado (o de teste, assinado com a chave real).
+#[test]
+fn web_panel_for_admins() {
+    use elo_proto::ctrl::Manage;
+    // Manifesto de atualização servido localmente.
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let manifest = format!("http://127.0.0.1:{}/latest.json", l.local_addr().unwrap().port());
+    std::thread::spawn(move || {
+        use std::io::{BufRead, Write};
+        for s in l.incoming().flatten() {
+            let mut r = std::io::BufReader::new(s);
+            let mut line = String::new();
+            let _ = r.read_line(&mut line);
+            loop {
+                let mut h = String::new();
+                if r.read_line(&mut h).unwrap_or(0) <= 2 {
+                    break;
+                }
+            }
+            let body: &[u8] = if line.contains("/latest.json.sig") {
+                include_bytes!("../../elo/src/testdata/latest.json.sig")
+            } else if line.contains("/latest.json") {
+                include_bytes!("../../elo/src/testdata/latest.json")
+            } else {
+                b""
+            };
+            let mut s = r.into_inner();
+            let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+            let _ = s.write_all(body);
+        }
+    });
+    let port = 34000 + (std::process::id() % 1000) as u16;
+    let dir = std::env::temp_dir().join(format!("elo-e2e-painel-{port}"));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _srv = Server(
+        Command::new(env!("CARGO_BIN_EXE_elo-server"))
+            .args(["--listen", &format!("127.0.0.1:{port}"), "--data", dir.to_str().unwrap(), "--no-tls", "--atualizacao", "avisar"])
+            .env("ELO_UPDATE_URL", &manifest)
+            .spawn()
+            .unwrap(),
+    );
+    std::thread::sleep(Duration::from_millis(500));
+
+    // Sonda de saúde: o próprio computador vê as sessões; atrás de proxy, não.
+    let (st, _, body) = http(port, "GET", "/saude", &[], "");
+    assert_eq!(st, 200);
+    let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["sessoes_ativas"], 0);
+    assert_eq!(v["versao"], env!("CARGO_PKG_VERSION"));
+    let (_, _, body) = http(port, "GET", "/saude", &[("X-Forwarded-For", "203.0.113.9")], "");
+    assert!(serde_json::from_str::<serde_json::Value>(&body).unwrap().get("sessoes_ativas").is_none(), "{body}");
+
+    // A raiz leva ao painel; a página tem política de conteúdo restrita.
+    let (st, head, _) = http(port, "GET", "/", &[("Accept", "text/html")], "");
+    assert_eq!(st, 302);
+    assert!(head.contains("location: /painel/"), "{head}");
+    let (st, head, body) = http(port, "GET", "/painel/", &[], "");
+    assert_eq!(st, 200);
+    assert!(head.contains("content-security-policy: default-src 'none'"), "{head}");
+    assert!(body.contains("/painel/app.js"));
+    assert_eq!(http(port, "GET", "/painel/api/estado", &[], "").0, 401);
+
+    // Administrador e um técnico comum.
+    let cfg = ServerCfg { address: format!("127.0.0.1:{port}"), tls: false, pin: String::new() };
+    let setup = std::fs::read_to_string(dir.join("primeiro-acesso.txt")).unwrap();
+    let code = setup.split_whitespace().find(|w| w.len() == 9 && w.contains('-')).expect("código no arquivo").to_string();
+    let admin = client::start(cfg.clone(), [81u8; 32], "Notebook da Ana".into());
+    assert!(wait(&admin.rx, 10, |e| matches!(e, Event::Online { .. })).is_some());
+    admin.tx.send(client::Command::Login { user: "ana".into(), password: "s3nha-da-ana".into(), setup: Some(code), name: "Ana".into() }).unwrap();
+    assert!(wait(&admin.rx, 10, |e| matches!(e, Event::LoggedIn { .. })).is_some());
+    admin.tx.send(client::Command::Manage(Manage::CreateTech { user: "beto".into(), name: "Beto".into(), password: "s3nha-do-beto".into(), admin: false })).unwrap();
+    assert!(wait(&admin.rx, 5, |e| matches!(e, Event::Overview(o) if o.techs.len() == 2)).is_some(), "técnico não criado");
+    // O WebSocket dos apps segue funcionando na mesma porta.
+    let ws = client::start(ServerCfg { address: format!("ws://127.0.0.1:{port}/"), tls: false, pin: String::new() }, [82u8; 32], "Recepção".into());
+    assert!(wait(&ws.rx, 10, |e| matches!(e, Event::Online { .. })).is_some(), "WebSocket não conectou");
+
+    let json = [("Content-Type", "application/json"), ("X-Elo-Painel", "1")];
+    let login = |user: &str, pw: &str| http(port, "POST", "/painel/api/entrar", &json, &serde_json::json!({ "usuario": user, "senha": pw }).to_string());
+    // Sem o cabeçalho do painel (formulário de outro site): recusado.
+    assert_eq!(http(port, "POST", "/painel/api/entrar", &[("Content-Type", "application/json")], r#"{"usuario":"ana","senha":"s3nha-da-ana"}"#).0, 403);
+    assert_eq!(login("ana", "senha-errada").0, 401);
+    assert_eq!(login("beto", "s3nha-do-beto").0, 401, "técnico comum não entra no painel");
+    let (st, head, _) = login("ANA", "s3nha-da-ana");
+    assert_eq!(st, 200);
+    assert!(head.contains("httponly") && head.contains("samesite=strict"), "{head}");
+    assert!(!head.contains("; secure"), "http no próprio computador: sem Secure");
+    let cookie = head.lines().find_map(|l| l.strip_prefix("set-cookie: ")).unwrap().split(';').next().unwrap().to_string();
+    // Atrás de um proxy https (Cloudflare), o cookie é Secure.
+    let (_, head, _) = http(port, "POST", "/painel/api/entrar", &[json[0], json[1], ("X-Forwarded-Proto", "https"), ("X-Forwarded-For", "203.0.113.9")], r#"{"usuario":"ana","senha":"s3nha-da-ana"}"#);
+    assert!(head.contains("; secure"), "{head}");
+
+    let auth = [("Cookie", cookie.as_str())];
+    let (st, _, body) = http(port, "GET", "/painel/api/estado", &auth, "");
+    assert_eq!(st, 200, "{body}");
+    let e: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(e["usuario"], "ana");
+    let names: Vec<&str> = e["online"].as_array().unwrap().iter().filter_map(|d| d["nome"].as_str()).collect();
+    assert!(names.contains(&"Notebook da Ana") && names.contains(&"Recepção"), "{names:?}");
+    let techs = e["tecnicos"].as_array().unwrap();
+    assert!(techs.iter().any(|t| t["usuario"] == "ana" && t["admin"] == true && t["online"] == true), "{techs:?}");
+    assert_eq!(e["servidor"]["tls"], "desligado");
+    assert_eq!(e["atualizacao"]["modo"], "avisar");
+
+    // Ações sem o cabeçalho do painel: recusadas mesmo com o cookie.
+    assert_eq!(http(port, "POST", "/painel/api/verificar", &auth, "{}").0, 403);
+    let act = [auth[0], json[0], json[1]];
+    let (st, _, body) = http(port, "POST", "/painel/api/verificar", &act, "{}");
+    assert_eq!(st, 200, "{body}");
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&body).unwrap()["disponivel"], "9.9.9");
+    let (_, _, body) = http(port, "GET", "/painel/api/estado", &auth, "");
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&body).unwrap()["atualizacao"]["disponivel"], "9.9.9");
+    // Só avisando: o painel não instala.
+    assert_eq!(http(port, "POST", "/painel/api/atualizar", &act, "{}").0, 400);
+
+    assert_eq!(http(port, "POST", "/painel/api/sair", &act, "{}").0, 200);
+    assert_eq!(http(port, "GET", "/painel/api/estado", &auth, "").0, 401, "o cookie devia ter saído");
+
+    let log = std::fs::read_to_string(dir.join("organizacao.jsonl")).unwrap();
+    assert!(log.contains("\"painel_entrada\"") && log.contains("\"painel_recusado\""), "{log}");
+    admin.tx.send(client::Command::Quit).unwrap();
+    ws.tx.send(client::Command::Quit).unwrap();
+    drop(_srv);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// "Uma janela para cada tela": o anfitrião manda a tela escolhida e as
 /// outras ao mesmo tempo, e a entrada de cada janela vai para a tela dela.
 /// Precisa de duas telas no `DISPLAY` (ex.: `xrandr --setmonitor` num Xephyr).
@@ -1022,7 +1167,7 @@ fn one_window_per_screen() {
     }
     session::AUDIO_ON_START.store(false, std::sync::atomic::Ordering::Relaxed);
     let dir = std::env::temp_dir().join(format!("elo-e2e-multitela-{}", std::process::id()));
-    let bg = elo_server::Background::start(elo_server::Config { listen: "127.0.0.1:0".into(), data: dir.clone(), tls: elo_server::Tls::SelfSigned, retention_days: 90, trusted_proxies: Vec::new() }).unwrap();
+    let bg = elo_server::Background::start(elo_server::Config { listen: "127.0.0.1:0".into(), data: dir.clone(), tls: elo_server::Tls::SelfSigned, retention_days: 90, trusted_proxies: Vec::new(), update: elo_server::UpdateMode::Off }).unwrap();
     let cfg = ServerCfg { address: format!("127.0.0.1:{}", bg.local_addr.port()), tls: true, pin: bg.fingerprint.clone().unwrap() };
     let host = client::start(cfg.clone(), [11u8; 32], "Anfitrião".into());
     let viewer = client::start(cfg.clone(), [12u8; 32], "Visualizador".into());
@@ -1086,7 +1231,7 @@ fn gnome_wayland_without_asking() {
     }
     session::AUDIO_ON_START.store(false, std::sync::atomic::Ordering::Relaxed);
     let dir = std::env::temp_dir().join(format!("elo-e2e-gnome-{}", std::process::id()));
-    let bg = elo_server::Background::start(elo_server::Config { listen: "127.0.0.1:0".into(), data: dir.clone(), tls: elo_server::Tls::SelfSigned, retention_days: 90, trusted_proxies: Vec::new() }).unwrap();
+    let bg = elo_server::Background::start(elo_server::Config { listen: "127.0.0.1:0".into(), data: dir.clone(), tls: elo_server::Tls::SelfSigned, retention_days: 90, trusted_proxies: Vec::new(), update: elo_server::UpdateMode::Off }).unwrap();
     let cfg = ServerCfg { address: format!("127.0.0.1:{}", bg.local_addr.port()), tls: true, pin: bg.fingerprint.clone().unwrap() };
     let host = client::start(cfg.clone(), [21u8; 32], "Anfitrião".into());
     let viewer = client::start(cfg.clone(), [22u8; 32], "Visualizador".into());
@@ -1175,7 +1320,7 @@ fn gnome_locked_screen_unlocks_with_password() {
     fake_logind("Lock");
     session::AUDIO_ON_START.store(false, std::sync::atomic::Ordering::Relaxed);
     let dir = std::env::temp_dir().join(format!("elo-e2e-bloqueio-{}", std::process::id()));
-    let bg = elo_server::Background::start(elo_server::Config { listen: "127.0.0.1:0".into(), data: dir.clone(), tls: elo_server::Tls::SelfSigned, retention_days: 90, trusted_proxies: Vec::new() }).unwrap();
+    let bg = elo_server::Background::start(elo_server::Config { listen: "127.0.0.1:0".into(), data: dir.clone(), tls: elo_server::Tls::SelfSigned, retention_days: 90, trusted_proxies: Vec::new(), update: elo_server::UpdateMode::Off }).unwrap();
     let cfg = ServerCfg { address: format!("127.0.0.1:{}", bg.local_addr.port()), tls: true, pin: bg.fingerprint.clone().unwrap() };
     let host = client::start(cfg.clone(), [23u8; 32], "Anfitrião".into());
     let viewer = client::start(cfg.clone(), [24u8; 32], "Visualizador".into());
@@ -1271,7 +1416,7 @@ fn gnome_access(cfg: &ServerCfg, host: &client::Control, host_id: &str, seed: u8
 fn gnome_host(tag: &str, seed: u8) -> (elo_server::Background, ServerCfg, client::Control, String, std::path::PathBuf) {
     session::AUDIO_ON_START.store(false, std::sync::atomic::Ordering::Relaxed);
     let dir = std::env::temp_dir().join(format!("elo-e2e-{tag}-{}", std::process::id()));
-    let bg = elo_server::Background::start(elo_server::Config { listen: "127.0.0.1:0".into(), data: dir.clone(), tls: elo_server::Tls::SelfSigned, retention_days: 90, trusted_proxies: Vec::new() }).unwrap();
+    let bg = elo_server::Background::start(elo_server::Config { listen: "127.0.0.1:0".into(), data: dir.clone(), tls: elo_server::Tls::SelfSigned, retention_days: 90, trusted_proxies: Vec::new(), update: elo_server::UpdateMode::Off }).unwrap();
     let cfg = ServerCfg { address: format!("127.0.0.1:{}", bg.local_addr.port()), tls: true, pin: bg.fingerprint.clone().unwrap() };
     let host = client::start(cfg.clone(), [seed; 32], "Anfitrião".into());
     let Some(Event::Online { id: host_id }) = wait(&host.rx, 10, |e| matches!(e, Event::Online { .. })) else { panic!("anfitrião offline") };

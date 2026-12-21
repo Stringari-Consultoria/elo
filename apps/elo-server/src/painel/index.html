@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<!-- SPDX-FileCopyrightText: 2026 Gabriel Stringari -->
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Painel do servidor · Elo</title>
+<link rel="stylesheet" href="/painel/estilo.css">
+<script src="/painel/app.js" defer></script>
+</head>
+<body>
+<header class="topo">
+  <div class="marca"><span class="logo" aria-hidden="true"></span><strong>Elo</strong><span class="sub">Painel do servidor</span></div>
+  <div class="acoes" id="topo-acoes" hidden>
+    <span class="vivo" id="vivo" title="Atualiza sozinho a cada 5 segundos"><i></i><span id="vivo-texto">ao vivo</span></span>
+    <span class="quem" id="quem"></span>
+    <button class="botao fantasma" id="sair" type="button">Sair</button>
+  </div>
+</header>
+
+<main id="entrar" class="entrar" hidden>
+  <form id="form-entrar" class="cartao entrar-cartao" autocomplete="on">
+    <h1>Entrar no painel</h1>
+    <p class="nota">Use o usuário e a senha de um técnico <b>administrador</b> da organização.</p>
+    <label>Usuário<input id="usuario" name="username" autocomplete="username" required></label>
+    <label>Senha<input id="senha" name="password" type="password" autocomplete="current-password" required></label>
+    <p class="erro" id="erro-entrar" role="alert"></p>
+    <button class="botao" type="submit" id="botao-entrar">Entrar</button>
+  </form>
+</main>
+
+<main id="painel" class="painel" hidden>
+  <section class="numeros" aria-label="Resumo">
+    <div class="numero"><span id="n-online">–</span><small>computadores online</small></div>
+    <div class="numero"><span id="n-ativas">–</span><small>sessões agora</small></div>
+    <div class="numero"><span id="n-tecnicos">–</span><small>técnicos online</small></div>
+    <div class="numero"><span id="n-empresas">–</span><small>empresas atendidas</small></div>
+  </section>
+
+  <div class="grade">
+    <section class="cartao">
+      <h2>Servidor</h2>
+      <dl class="dados" id="servidor"></dl>
+    </section>
+    <section class="cartao">
+      <h2>Atualização</h2>
+      <dl class="dados" id="atualizacao"></dl>
+      <p class="aviso" id="atualizacao-aviso" hidden></p>
+      <div class="linha-botoes">
+        <button class="botao secundario" id="verificar" type="button">Verificar agora</button>
+        <button class="botao" id="atualizar" type="button" hidden>Atualizar agora</button>
+      </div>
+      <p class="nota" id="atualizacao-msg" role="status"></p>
+    </section>
+  </div>
+
+  <section class="cartao">
+    <h2>Sessões em andamento</h2>
+    <div class="tabela" id="ativas"></div>
+  </section>
+
+  <section class="cartao">
+    <h2>Computadores online</h2>
+    <div class="tabela" id="online"></div>
+  </section>
+
+  <section class="cartao">
+    <h2>Técnicos</h2>
+    <div class="tabela" id="tecnicos"></div>
+  </section>
+
+  <section class="cartao">
+    <h2>Últimas sessões</h2>
+    <div class="tabela" id="recentes"></div>
+  </section>
+
+  <footer class="rodape" id="rodape"></footer>
+</main>
+</body>
+</html>

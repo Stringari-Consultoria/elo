@@ -1,0 +1,18 @@
+# SPDX-FileCopyrightText: 2026 Gabriel Stringari
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Porta 21116/TCP para os apps (TLS direto) e o painel (https://IP:21116/painel).
+# externalTrafficPolicy Local mantém o IP real de quem conecta: os limites de
+# tentativas são por IP, e com o IP do nó todos dividiriam o mesmo limite.
+apiVersion: v1
+kind: Service
+metadata:
+  name: elo-server
+spec:
+  type: LoadBalancer
+  externalTrafficPolicy: Local
+  ports:
+    - name: elo
+      port: 21116
+      targetPort: elo
+      protocol: TCP

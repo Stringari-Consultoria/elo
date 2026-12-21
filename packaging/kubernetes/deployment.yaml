@@ -1,0 +1,85 @@
+# SPDX-FileCopyrightText: 2026 Gabriel Stringari
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Uma réplica só: o servidor guarda quem está online e as sessões em memória,
+# e os dados num volume ReadWriteOnce. "Recreate" para o pod antigo soltar o
+# volume antes de o novo subir.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: elo-server
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  template:
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      # Sessões em andamento recebem o fim da conexão; os apps reconectam sozinhos.
+      terminationGracePeriodSeconds: 10
+      containers:
+        - name: elo-server
+          image: ghcr.io/stringari-consultoria/elo-server
+          # Com a etiqueta "latest", cada reinício confere se há imagem nova.
+          imagePullPolicy: Always
+          args:
+            - --listen
+            - 0.0.0.0:21116
+            - --data
+            - /dados
+            - --self-signed
+            - --retencao-dias
+            - "90"
+            # Versão nova publicada e nenhuma sessão em andamento: o servidor
+            # sai e o Kubernetes sobe de novo com a imagem nova. Com versão
+            # fixa (newTag) use "avisar": o painel só mostra que há versão nova.
+            - --atualizacao
+            - reiniciar
+            # Atrás de Ingress ou cloudflared no cluster, troque --self-signed
+            # por --no-tls e confie na rede dos pods, por exemplo:
+            # - --proxy-confiavel
+            # - 10.0.0.0/8
+          ports:
+            - name: elo
+              containerPort: 21116
+              protocol: TCP
+          # /saude responde em HTTPS (certificado autoassinado: o kubelet não
+          # confere). Com --no-tls, troque as duas sondas por tcpSocket.
+          readinessProbe:
+            httpGet:
+              path: /saude
+              port: elo
+              scheme: HTTPS
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /saude
+              port: elo
+              scheme: HTTPS
+            initialDelaySeconds: 10
+            periodSeconds: 30
+            failureThreshold: 4
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 1Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: dados
+              mountPath: /dados
+      volumes:
+        - name: dados
+          persistentVolumeClaim:
+            claimName: elo-server-dados

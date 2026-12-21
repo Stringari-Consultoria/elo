@@ -3,6 +3,11 @@
 
 # Opções do servidor do Elo. Depois de mudar: sudo systemctl restart elo-server
 #
+# Painel no navegador: https://<este-servidor>:21116/painel (administradores
+# da organização). Atualização automática: elo-server-atualizar.timer (de
+# madrugada, sem sessões); para desligar:
+#   sudo systemctl disable --now elo-server-atualizar.timer elo-server-atualizar.path
+#
 #   --listen ENDEREÇO:PORTA   onde aceitar conexões (21116 é o padrão dos apps)
 #   --data PASTA              dados (o serviço usa /var/lib/elo-server)
 #   --retencao-dias N         dias de histórico de sessões (0 = para sempre; LGPD)

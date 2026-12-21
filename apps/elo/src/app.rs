@@ -35,7 +35,7 @@ impl Local {
         }
         let data = crate::settings::server_data_dir();
         let host = if cfg.lan { "0.0.0.0" } else { "127.0.0.1" };
-        let c = elo_server::Config { listen: format!("{host}:{}", cfg.port), data: data.clone(), tls: elo_server::Tls::SelfSigned, retention_days: cfg.retention_days, trusted_proxies: Vec::new() };
+        let c = elo_server::Config { listen: format!("{host}:{}", cfg.port), data: data.clone(), tls: elo_server::Tls::SelfSigned, retention_days: cfg.retention_days, trusted_proxies: Vec::new(), update: elo_server::UpdateMode::App };
         match elo_server::Background::start(c) {
             Ok(b) => {
                 l.fingerprint = b.fingerprint.clone().unwrap_or_default();

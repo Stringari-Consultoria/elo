@@ -1,0 +1,16 @@
+# SPDX-FileCopyrightText: 2026 Gabriel Stringari
+# SPDX-License-Identifier: AGPL-3.0-only
+
+# "Atualizar agora" no painel do navegador: o servidor (sem root) cria este
+# arquivo na pasta de dados, e o elo-server-atualizar.service (root) instala.
+# Com DynamicUser, a pasta real fica em /var/lib/private.
+[Unit]
+Description=Pedido de atualização do servidor do Elo pelo painel
+
+[Path]
+PathExists=/var/lib/private/elo-server/atualizar-agora
+PathExists=/var/lib/elo-server/atualizar-agora
+Unit=elo-server-atualizar.service
+
+[Install]
+WantedBy=multi-user.target
