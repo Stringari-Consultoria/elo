@@ -51,6 +51,13 @@ pub enum ToServer {
     SsoStart,
     /// Token de identidade (JWT) devolvido pelo provedor, com o `nonce` do `SsoStart`.
     SsoLogin { id_token: String, key: String },
+    // Daqui para baixo: só para servidores que anunciam "codigo-suporte".
+    /// Aparelho: "Solicitar suporte". O servidor devolve um código curto
+    /// (`FromServer::SupportCode`) para mostrar na tela; `CancelHelp` apaga.
+    SupportCode,
+    /// Técnico: o código que a pessoa leu da tela dela. O servidor diz qual
+    /// é o aparelho (`FromServer::SupportFound`); o código vale uma vez.
+    FindSupport { code: String },
 }
 
 /// Login pela conta da organização (OpenID Connect), configurado pelo administrador.
@@ -106,7 +113,11 @@ pub struct Registration {
 
 /// Recursos que o servidor anuncia logo depois do `Welcome` (no mesmo
 /// quadro; versões antigas do app ignoram os bytes a mais).
-pub const SERVER_FEATURES: &[&str] = &["empresas", "organizacao"];
+pub const SERVER_FEATURES: &[&str] = &["empresas", "organizacao", FEATURE_SUPPORT_CODE];
+/// Código de suporte (`ToServer::SupportCode` / `FindSupport`).
+pub const FEATURE_SUPPORT_CODE: &str = "codigo-suporte";
+/// Validade de um código de suporte.
+pub const SUPPORT_CODE_SECS: u64 = 15 * 60;
 /// Nome da organização dona do servidor ("org=Nome"), quando ela tem nome.
 pub const FEATURE_ORG: &str = "org=";
 /// O servidor só aceita quem tem o código de acesso da organização.
@@ -370,6 +381,13 @@ pub enum FromServer {
     Org(OrgInfo),
     /// Resposta ao `SsoStart`.
     Sso(SsoStart),
+    // Só para quem usou os recursos de "codigo-suporte".
+    /// Aparelho: código de suporte para mostrar na tela, válido até `expires`
+    /// (segundos desde 1970).
+    SupportCode { code: String, expires: u64 },
+    /// Técnico: o aparelho do código de suporte. Conecte com o código
+    /// (`session::viewer_with_code`) para entrar sem aceite.
+    SupportFound { code: String, id: String, name: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

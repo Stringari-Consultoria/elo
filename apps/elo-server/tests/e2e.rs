@@ -130,7 +130,7 @@ fn session_through_relay() {
         assert_eq!(hs, vs);
         assert_eq!(from, viewer_id);
         let (htx, hrx) = channel();
-        let opt = HostOptions { passwords: vec!["s3nha-temp".into()], name: "Anfitrião".into(), downloads: dir.join("recebidos"), default_permissions: Default::default(), restart: restart_simulado, terminal: terminal_simulado, audio: true, id: host_id.clone(), tech_ca: None };
+        let opt = HostOptions { passwords: vec!["s3nha-temp".into()], name: "Anfitrião".into(), downloads: dir.join("recebidos"), default_permissions: Default::default(), restart: restart_simulado, terminal: terminal_simulado, audio: true, id: host_id.clone(), tech_ca: None, support_code: String::new(), techs_direct: false };
         let hh = session::host(cfg.clone(), hs, hsec, from.clone(), "Visualizador".into(), opt, htx);
         let remote = Arc::new(Mutex::new(Remote::default()));
         let (vtx, vrx) = channel();
@@ -323,7 +323,7 @@ fn websocket_like_cloudflare_tunnel() {
     let Some(Event::Incoming { session: hs, secret: hsec, from_id, .. }) = wait(&host.rx, 5, |e| matches!(e, Event::Incoming { .. })) else { panic!("convite não chegou") };
     assert_eq!((hs, &from_id), (vs, &viewer_id));
     let (htx, hrx) = channel();
-    let opt = HostOptions { passwords: vec![elo_proto::secure::HostSecret::hashed("s3nha-ws")], name: "Anfitrião".into(), downloads: dir.join("recebidos"), default_permissions: Default::default(), restart: restart_simulado, terminal: terminal_simulado, audio: true, id: host_id.clone(), tech_ca: None };
+    let opt = HostOptions { passwords: vec![elo_proto::secure::HostSecret::hashed("s3nha-ws")], name: "Anfitrião".into(), downloads: dir.join("recebidos"), default_permissions: Default::default(), restart: restart_simulado, terminal: terminal_simulado, audio: true, id: host_id.clone(), tech_ca: None, support_code: String::new(), techs_direct: false };
     let _hh = session::host(direct, hs, hsec, from_id, "Visualizador".into(), opt, htx);
     let remote = Arc::new(Mutex::new(Remote::default()));
     let (vtx, vrx) = channel();
@@ -438,7 +438,7 @@ fn cancelled_request_disappears() {
     let Some(Event::SessionReady { session: vs, secret: vsec, .. }) = wait(&viewer.rx, 10, |e| matches!(e, Event::SessionReady { .. })) else { panic!("sem sessão") };
     let Some(Event::Incoming { session: hs, secret: hsec, from_id, .. }) = wait(&host.rx, 5, |e| matches!(e, Event::Incoming { .. })) else { panic!("convite não chegou") };
     let (htx, hrx) = channel();
-    let opt = HostOptions { passwords: vec!["s3nha-temp".into()], name: "Anfitrião".into(), downloads: dir.join("recebidos"), default_permissions: Default::default(), restart: restart_simulado, terminal: terminal_simulado, audio: true, id: host_id.clone(), tech_ca: None };
+    let opt = HostOptions { passwords: vec!["s3nha-temp".into()], name: "Anfitrião".into(), downloads: dir.join("recebidos"), default_permissions: Default::default(), restart: restart_simulado, terminal: terminal_simulado, audio: true, id: host_id.clone(), tech_ca: None, support_code: String::new(), techs_direct: false };
     let _hh = session::host(cfg.clone(), hs, hsec, from_id, "Visualizador".into(), opt, htx);
     let (vtx, vrx) = channel();
     let vh = session::viewer(cfg.clone(), vs, vsec, String::new(), viewer_id, "Visualizador".into(), dir.join("baixados"), Arc::new(Mutex::new(Remote::default())), vtx, host_id.clone(), None);
@@ -819,7 +819,7 @@ fn wrong_passwords_lock_only_who_tried() {
         let Some(Event::SessionReady { session: s, secret, .. }) = wait(&who.rx, 10, |e| matches!(e, Event::SessionReady { .. })) else { panic!("sem sessão") };
         let Some(Event::Incoming { from_id, .. }) = wait(&host.rx, 5, |e| matches!(e, Event::Incoming { .. })) else { panic!("convite não chegou") };
         let (htx, _hrx) = channel();
-        let opt = HostOptions { passwords: vec!["certa-123".into()], name: "Anfitrião".into(), downloads: dir.join("r"), default_permissions: Default::default(), restart: restart_simulado, terminal: terminal_simulado, audio: false, id: host_id.clone(), tech_ca: None };
+        let opt = HostOptions { passwords: vec!["certa-123".into()], name: "Anfitrião".into(), downloads: dir.join("r"), default_permissions: Default::default(), restart: restart_simulado, terminal: terminal_simulado, audio: false, id: host_id.clone(), tech_ca: None, support_code: String::new(), techs_direct: false };
         let hh = session::host(cfg.clone(), s, secret, from_id, "x".into(), opt, htx);
         let (vtx, vrx) = channel();
         let vh = session::viewer(cfg.clone(), s, secret, pw.into(), who_id.into(), "x".into(), dir.join("b"), Arc::new(Mutex::new(Remote::default())), vtx, host_id.clone(), None);
@@ -903,40 +903,87 @@ fn only_approved_techs_reach_company_computers() {
     assert_eq!(announced, cert::to_hex(&cert::public_of(&ca)));
     let ca_pub = cert::public_of(&ca);
 
-    // Um pedido de cada técnico: devolve (o anfitrião perguntou, verificado, fim do visualizador).
-    let attempt = |who: &client::Control, my_id: &str, credential: Option<elo_proto::secure::Credential>| {
+    // Uma tentativa de acesso: `pw` (vazio = pedir acesso), o que o aparelho
+    // tem (senha fixa, código na tela, vinculado) e o código digitado.
+    #[derive(Debug)]
+    enum Outcome {
+        Asked(Option<String>, String),
+        Direct(Option<String>),
+        Refused(String),
+    }
+    #[derive(Clone, Copy)]
+    struct Try<'a> {
+        pw: &'a str,
+        host_pw: &'a str,
+        host_code: &'a str,
+        direct: bool,
+        code: Option<&'a str>,
+    }
+    let plain = Try { pw: "", host_pw: "", host_code: "", direct: false, code: None };
+    let attempt = |who: &client::Control, my_id: &str, credential: Option<elo_proto::secure::Credential>, t: &Try| {
         who.tx.send(client::Command::Connect { target: cli_id.clone() }).unwrap();
         let Some(Event::SessionReady { session: s, secret, .. }) = wait(&who.rx, 10, |e| matches!(e, Event::SessionReady { .. })) else { panic!("sem sessão") };
         let Some(Event::Incoming { from_id, from_name, .. }) = wait(&cli.rx, 5, |e| matches!(e, Event::Incoming { .. })) else { panic!("convite não chegou") };
         let (htx, hrx) = channel();
-        let opt = HostOptions { passwords: Vec::new(), name: "Recepção".into(), downloads: dir.join("r"), default_permissions: Default::default(), restart: restart_simulado, terminal: terminal_simulado, audio: false, id: cli_id.clone(), tech_ca: Some(ca_pub) };
+        let passwords = if t.host_pw.is_empty() { Vec::new() } else { vec![t.host_pw.into()] };
+        let opt = HostOptions { passwords, name: "Recepção".into(), downloads: dir.join("r"), default_permissions: Default::default(), restart: restart_simulado, terminal: terminal_simulado, audio: false, id: cli_id.clone(), tech_ca: Some(ca_pub), support_code: t.host_code.into(), techs_direct: t.direct };
         let hh = session::host(cfg.clone(), s, secret, from_id, from_name, opt, htx);
         let (vtx, vrx) = channel();
-        let vh = session::viewer(cfg.clone(), s, secret, String::new(), my_id.into(), "x".into(), dir.join("b"), Arc::new(Mutex::new(Remote::default())), vtx, cli_id.clone(), credential);
-        let ask = wait(&hrx, 8, |e| matches!(e, HostEvent::Ask { .. }));
-        let end = if ask.is_some() { None } else { wait(&vrx, 8, |e| matches!(e, ViewerEvent::Ended(_))) };
+        let vh = session::viewer_with_code(cfg.clone(), s, secret, t.pw.into(), my_id.into(), "x".into(), dir.join("b"), Arc::new(Mutex::new(Remote::default())), vtx, cli_id.clone(), credential, t.code.map(String::from));
+        let host_ev = wait(&hrx, 14, |e| matches!(e, HostEvent::Ask { .. } | HostEvent::Started { .. }));
+        let end = if host_ev.is_some() { None } else { wait(&vrx, 4, |e| matches!(e, ViewerEvent::Ended(_))) };
         vh.stop.store(true, std::sync::atomic::Ordering::Relaxed);
         hh.stop.store(true, std::sync::atomic::Ordering::Relaxed);
         std::thread::sleep(Duration::from_millis(300));
-        match (ask, end) {
-            (Some(HostEvent::Ask { verified, from_name, .. }), _) => (true, verified, from_name),
-            (_, Some(ViewerEvent::Ended(r))) => (false, None, r),
-            _ => panic!("nem pedido nem fim"),
+        match (host_ev, end) {
+            (Some(HostEvent::Ask { verified, from_name, .. }), _) => Outcome::Asked(verified, from_name),
+            (Some(HostEvent::Started { verified, .. }), _) => Outcome::Direct(verified),
+            (_, Some(ViewerEvent::Ended(r))) => Outcome::Refused(r),
+            _ => panic!("nem pedido, nem entrada, nem fim"),
         }
     };
+    let beto_cred = || Some(elo_proto::secure::Credential { secret: beto_key, cert: beto_cert.to_bytes() });
     // IDs dos técnicos (o mesmo token devolve o mesmo ID).
     let beto_ctl_id = client::probe(&cfg, &[42u8; 32], "Técnico 42").unwrap();
     let caio_ctl_id = client::probe(&cfg, &[43u8; 32], "Técnico 43").unwrap();
-    let (asked, verified, name) = attempt(&beto, &beto_ctl_id, Some(elo_proto::secure::Credential { secret: beto_key, cert: beto_cert.to_bytes() }));
-    assert!(asked, "o pedido do Beto devia aparecer");
+    let Outcome::Asked(verified, name) = attempt(&beto, &beto_ctl_id, beto_cred(), &plain) else { panic!("o pedido do Beto devia aparecer") };
     assert_eq!(verified.as_deref(), Some("Beto"));
     assert_eq!(name, "Beto (técnico)");
-    let (asked, _, reason) = attempt(&caio, &caio_ctl_id, None);
-    assert!(!asked, "o pedido do Caio (não aprovado) não devia aparecer");
+    let Outcome::Refused(reason) = attempt(&caio, &caio_ctl_id, None, &plain) else { panic!("o pedido do Caio (não aprovado) não devia aparecer") };
     assert!(reason.contains("aprovados"), "{reason}");
     // Certificado do Beto com a chave do Caio: a assinatura da sessão não bate.
-    let (asked, _, _) = attempt(&caio, &caio_ctl_id, Some(elo_proto::secure::Credential { secret: caio_key, cert: beto_cert.to_bytes() }));
-    assert!(!asked, "certificado alheio não devia passar");
+    let Outcome::Refused(_) = attempt(&caio, &caio_ctl_id, Some(elo_proto::secure::Credential { secret: caio_key, cert: beto_cert.to_bytes() }), &plain) else { panic!("certificado alheio não devia passar") };
+
+    // Senha fixa: sozinha não basta num aparelho da empresa.
+    let fixed = Try { pw: "s3nha-fixa", host_pw: "s3nha-fixa", ..plain };
+    let Outcome::Refused(reason) = attempt(&caio, &caio_ctl_id, None, &fixed) else { panic!("senha sem técnico aprovado não devia entrar") };
+    assert!(reason.contains("aprovados"), "{reason}");
+    let Outcome::Direct(verified) = attempt(&beto, &beto_ctl_id, beto_cred(), &fixed) else { panic!("o Beto com a senha devia entrar") };
+    assert_eq!(verified.as_deref(), Some("Beto"));
+
+    // "Solicitar suporte": o aparelho recebe o código, o técnico acha o aparelho por ele.
+    cli.tx.send(client::Command::SupportCode).unwrap();
+    let Some(Event::SupportCode { code, .. }) = wait(&cli.rx, 5, |e| matches!(e, Event::SupportCode { .. })) else { panic!("sem código de suporte") };
+    assert_eq!(code.len(), 6);
+    beto.tx.send(client::Command::FindSupport(format!("{} {}", &code[..3], &code[3..]))).unwrap();
+    let Some(Event::SupportFound { id, .. }) = wait(&beto.rx, 5, |e| matches!(e, Event::SupportFound { .. })) else { panic!("o código não achou o aparelho") };
+    assert_eq!(id, cli_id);
+    // Vale uma vez.
+    beto.tx.send(client::Command::FindSupport(code.clone())).unwrap();
+    assert!(wait(&beto.rx, 5, |e| matches!(e, Event::Error(m) if m.contains("não encontrado"))).is_some());
+    // Com o código certo o Beto entra sem aceite; com outro, cai no aceite.
+    let with_code = Try { host_code: &code, code: Some(&code), ..plain };
+    let Outcome::Direct(verified) = attempt(&beto, &beto_ctl_id, beto_cred(), &with_code) else { panic!("o código devia dispensar o aceite") };
+    assert_eq!(verified.as_deref(), Some("Beto"));
+    let Outcome::Asked(..) = attempt(&beto, &beto_ctl_id, beto_cred(), &Try { code: Some("000000"), ..with_code }) else { panic!("código errado devia pedir aceite") };
+    // O código não serve para quem não foi aprovado.
+    let Outcome::Refused(_) = attempt(&caio, &caio_ctl_id, None, &with_code) else { panic!("o Caio não devia entrar com o código") };
+
+    // Aparelho vinculado à empresa: qualquer técnico aprovado entra direto.
+    let linked = Try { direct: true, ..plain };
+    let Outcome::Direct(verified) = attempt(&beto, &beto_ctl_id, beto_cred(), &linked) else { panic!("aparelho vinculado devia dispensar o aceite") };
+    assert_eq!(verified.as_deref(), Some("Beto"));
+    let Outcome::Refused(_) = attempt(&caio, &caio_ctl_id, None, &linked) else { panic!("vinculado não abre para quem não foi aprovado") };
     for c in [&admin, &beto, &caio, &cli] {
         let _ = c.tx.send(client::Command::Quit);
     }
@@ -963,7 +1010,7 @@ fn one_window_per_screen() {
     let Some(Event::SessionReady { session: vs, secret: vsec, .. }) = wait(&viewer.rx, 10, |e| matches!(e, Event::SessionReady { .. })) else { panic!("sem sessão") };
     let Some(Event::Incoming { session: hs, secret: hsec, from_id, .. }) = wait(&host.rx, 5, |e| matches!(e, Event::Incoming { .. })) else { panic!("convite não chegou") };
     let (htx, _hrx) = channel();
-    let opt = HostOptions { passwords: vec!["s3nha-telas".into()], name: "Anfitrião".into(), downloads: dir.join("recebidos"), default_permissions: Default::default(), restart: restart_simulado, terminal: terminal_simulado, audio: false, id: host_id.clone(), tech_ca: None };
+    let opt = HostOptions { passwords: vec!["s3nha-telas".into()], name: "Anfitrião".into(), downloads: dir.join("recebidos"), default_permissions: Default::default(), restart: restart_simulado, terminal: terminal_simulado, audio: false, id: host_id.clone(), tech_ca: None, support_code: String::new(), techs_direct: false };
     let _hh = session::host(cfg.clone(), hs, hsec, from_id, "Visualizador".into(), opt, htx);
     let remote = Arc::new(Mutex::new(Remote::default()));
     let (vtx, vrx) = channel();
@@ -1027,7 +1074,7 @@ fn gnome_wayland_without_asking() {
     let Some(Event::SessionReady { session: vs, secret: vsec, .. }) = wait(&viewer.rx, 10, |e| matches!(e, Event::SessionReady { .. })) else { panic!("sem sessão") };
     let Some(Event::Incoming { session: hs, secret: hsec, from_id, .. }) = wait(&host.rx, 5, |e| matches!(e, Event::Incoming { .. })) else { panic!("convite não chegou") };
     let (htx, _hrx) = channel();
-    let opt = HostOptions { passwords: vec!["s3nha-gnome".into()], name: "Anfitrião".into(), downloads: dir.join("recebidos"), default_permissions: Default::default(), restart: restart_simulado, terminal: terminal_simulado, audio: false, id: host_id.clone(), tech_ca: None };
+    let opt = HostOptions { passwords: vec!["s3nha-gnome".into()], name: "Anfitrião".into(), downloads: dir.join("recebidos"), default_permissions: Default::default(), restart: restart_simulado, terminal: terminal_simulado, audio: false, id: host_id.clone(), tech_ca: None, support_code: String::new(), techs_direct: false };
     let _hh = session::host(cfg.clone(), hs, hsec, from_id, "Visualizador".into(), opt, htx);
     let remote = Arc::new(Mutex::new(Remote::default()));
     let (vtx, vrx) = channel();
@@ -1116,7 +1163,7 @@ fn gnome_locked_screen_unlocks_with_password() {
     let Some(Event::SessionReady { session: vs, secret: vsec, .. }) = wait(&viewer.rx, 10, |e| matches!(e, Event::SessionReady { .. })) else { panic!("sem sessão") };
     let Some(Event::Incoming { session: hs, secret: hsec, from_id, .. }) = wait(&host.rx, 5, |e| matches!(e, Event::Incoming { .. })) else { panic!("convite não chegou") };
     let (htx, _hrx) = channel();
-    let opt = HostOptions { passwords: vec!["s3nha-gnome".into()], name: "Anfitrião".into(), downloads: dir.join("recebidos"), default_permissions: Default::default(), restart: restart_simulado, terminal: terminal_simulado, audio: false, id: host_id.clone(), tech_ca: None };
+    let opt = HostOptions { passwords: vec!["s3nha-gnome".into()], name: "Anfitrião".into(), downloads: dir.join("recebidos"), default_permissions: Default::default(), restart: restart_simulado, terminal: terminal_simulado, audio: false, id: host_id.clone(), tech_ca: None, support_code: String::new(), techs_direct: false };
     let _hh = session::host(cfg.clone(), hs, hsec, from_id, "Visualizador".into(), opt, htx);
     let remote = Arc::new(Mutex::new(Remote::default()));
     let (vtx, vrx) = channel();
@@ -1182,7 +1229,7 @@ fn gnome_access(cfg: &ServerCfg, host: &client::Control, host_id: &str, seed: u8
     let Some(Event::SessionReady { session: vs, secret: vsec, .. }) = wait(&viewer.rx, 10, |e| matches!(e, Event::SessionReady { .. })) else { panic!("sem sessão") };
     let Some(Event::Incoming { session: hs, secret: hsec, from_id, .. }) = wait(&host.rx, 5, |e| matches!(e, Event::Incoming { .. })) else { panic!("convite não chegou") };
     let (htx, _hrx) = channel();
-    let opt = HostOptions { passwords: vec!["s3nha-gnome".into()], name: "Anfitrião".into(), downloads: dir.join("recebidos"), default_permissions: Default::default(), restart: restart_simulado, terminal: terminal_simulado, audio: false, id: host_id.into(), tech_ca: None };
+    let opt = HostOptions { passwords: vec!["s3nha-gnome".into()], name: "Anfitrião".into(), downloads: dir.join("recebidos"), default_permissions: Default::default(), restart: restart_simulado, terminal: terminal_simulado, audio: false, id: host_id.into(), tech_ca: None, support_code: String::new(), techs_direct: false };
     let _hh = session::host(cfg.clone(), hs, hsec, from_id, format!("Visualizador {seed}"), opt, htx);
     let remote = Arc::new(Mutex::new(Remote::default()));
     let (vtx, vrx) = channel();

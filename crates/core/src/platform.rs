@@ -89,11 +89,31 @@ pub fn keep_awake() -> KeepAwake {
     }
 }
 
-/// Terminal de texto para quem acessa (recurso "shell"). No Windows ainda não; no Android, não.
+/// Android: o terminal roda como o app que embute o Elo, com acesso aos dados
+/// internos dele. Só liga quando esse app pedir (`allow_shell`).
+static SHELL_ALLOWED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+static SHELL_HOME: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync::Mutex::new(None);
+
+/// Quem embute o Elo (Android) libera o terminal de texto para quem acessa,
+/// abrindo em `home` (a pasta do app). Nos outros sistemas não muda nada.
+pub fn allow_shell(on: bool, home: Option<std::path::PathBuf>) {
+    SHELL_ALLOWED.store(on, std::sync::atomic::Ordering::Relaxed);
+    *SHELL_HOME.lock().unwrap_or_else(|e| e.into_inner()) = home;
+}
+
+/// Pasta onde o terminal abre, se quem embute o Elo escolheu uma.
+pub(crate) fn shell_home() -> Option<std::path::PathBuf> {
+    SHELL_HOME.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// Terminal de texto para quem acessa (recurso "shell"). No Windows ainda não;
+/// no Android, só se o app que embute o Elo liberar.
 pub fn shell_available() -> bool {
-    // Android: o shell rodaria como o app que embute o Elo, com acesso aos
-    // dados internos dele.
-    !cfg!(any(target_os = "windows", target_os = "android"))
+    if cfg!(target_os = "android") {
+        return SHELL_ALLOWED.load(std::sync::atomic::Ordering::Relaxed);
+    }
+    !cfg!(target_os = "windows")
 }
 
 /// Socorro para a tela travada (recurso "socorro"): só no Linux.

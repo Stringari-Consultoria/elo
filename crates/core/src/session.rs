@@ -549,13 +549,18 @@ pub struct HostOptions {
     pub audio: bool,
     /// ID deste computador (entra no aperto de mão: o relay não desvia).
     pub id: String,
-    /// Elo Cliente: chave pública dos técnicos da empresa. Com ela, só
-    /// técnico aprovado consegue pedir acesso.
+    /// Aparelho de empresa: chave pública dos técnicos. Com ela, só técnico
+    /// aprovado entra, peça acesso ou use a senha (a senha sozinha não basta).
     pub tech_ca: Option<[u8; 32]>,
+    /// Código de suporte que este aparelho está mostrando na tela (vazio =
+    /// nenhum): o técnico aprovado que digitar este código entra sem aceite.
+    pub support_code: String,
+    /// Aparelho vinculado à empresa: qualquer técnico aprovado entra sem aceite.
+    pub techs_direct: bool,
 }
 
 /// Motivo de fim para quem pediu acesso sem ser técnico aprovado.
-pub const UNVERIFIED: &str = "este computador só aceita técnicos aprovados pela empresa: peça a um administrador para aprovar o seu Elo (Clientes → Técnicos)";
+pub const UNVERIFIED: &str = "este computador só aceita técnicos aprovados pela empresa, mesmo com a senha: entre na conta de técnico com o Elo atualizado e peça a um administrador para aprovar o seu Elo (Clientes → Técnicos)";
 
 /// Pedidos sem senha abandonados no meio do aperto de mão. Quem está no meio
 /// da conexão abandona para tentar de novo o código de verificação; passando
@@ -678,6 +683,25 @@ pub fn host(cfg: ServerCfg, session: u64, secret: [u8; 16], from_id: String, fro
     h
 }
 
+/// Espera o `Hello` adiantado de quem acessa (até `wait`) e devolve o que veio
+/// nele. Versões antigas não mandam: volta vazio no fim do prazo.
+fn early_extras(ch: &mut Chan, wait: Duration) -> Result<elo_proto::msg::Extras, String> {
+    ch.c.set_read_timeout(Some(Duration::from_millis(200)));
+    let start = Instant::now();
+    while start.elapsed() < wait {
+        match ch.poll() {
+            Ok(Some(Msg::Hello { .. })) => {
+                let e = elo_proto::msg::Extras::from_list(&ch.features);
+                ch.features.clear();
+                return Ok(e);
+            }
+            Ok(Some(Msg::Bye(_))) | Err(_) => return Err(GAVE_UP.into()),
+            _ => {}
+        }
+    }
+    Ok(elo_proto::msg::Extras::default())
+}
+
 fn host_run(cfg: &ServerCfg, session: u64, secret: [u8; 16], from_id: &str, from_name: &str, opt: &HostOptions, ev: &Sender<HostEvent>, h: &Handle, rx: Receiver<Cmd>) -> Result<(), String> {
     let mut c = join(cfg, session, secret, true)?;
     c.set_read_timeout(Some(Duration::from_secs(30)));
@@ -705,23 +729,37 @@ fn host_run(cfg: &ServerCfg, session: u64, secret: [u8; 16], from_id: &str, from
     let mut perms = opt.default_permissions;
     // Antes do aceite, quem pediu só sabe o ID: nada de blocos grandes.
     ch.fr.set_max(PRE_ACCEPT_FRAME);
+    // Quem acessa manda logo a prova de técnico (com senha) e o código de
+    // suporte num `Hello` adiantado. Só espera por ele quando faz diferença.
+    let code = elo_proto::ctrl::clean_code(&opt.support_code);
+    let password = keys.mode == AuthMode::Password;
+    let extras = if opt.tech_ca.is_some() && (password || (!code.is_empty() && keys.proof.is_some())) {
+        early_extras(&mut ch, Duration::from_secs(if password { 8 } else { 3 }))?
+    } else {
+        elo_proto::msg::Extras::default()
+    };
     // Técnico aprovado: o certificado bate com a chave da empresa e assina
     // esta sessão (ninguém no meio consegue repassar a assinatura).
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-    let verified = match (&opt.tech_ca, &keys.proof) {
+    let proof = if password { &extras.proof } else { &keys.proof };
+    let verified = match (&opt.tech_ca, proof) {
         (Some(ca), Some((cert, sig))) => elo_proto::cert::check(ca, now, cert, sig, &keys.binding).map(|c| c.name),
         _ => None,
     };
-    if keys.mode == AuthMode::Request && opt.tech_ca.is_some() && verified.is_none() {
+    if opt.tech_ca.is_some() && verified.is_none() {
         let _ = ch.send(&Msg::Bye(UNVERIFIED.into()));
-        return Err("pedido de acesso recusado: quem pediu não é um técnico aprovado da empresa".into());
+        return Err(if password { "acesso com senha recusado: quem entrou não é um técnico aprovado da empresa" } else { "pedido de acesso recusado: quem pediu não é um técnico aprovado da empresa" }.into());
     }
+    // Sem aceite: aparelho vinculado à empresa, ou o técnico digitou o código
+    // de suporte que está na tela daqui (quem está aqui o passou para ele).
+    let by_code = !code.is_empty() && extras.code.as_deref().map(elo_proto::ctrl::clean_code).as_deref() == Some(code.as_str());
+    let direct = keys.mode == AuthMode::Request && verified.is_some() && (opt.techs_direct || by_code);
     let from_name = match &verified {
         Some(n) => format!("{} (técnico)", elo_proto::plain_text(n, 64)),
         None => from_name.to_string(),
     };
     let from_name = from_name.as_str();
-    if keys.mode == AuthMode::Request {
+    if keys.mode == AuthMode::Request && !direct {
         let (tx, rrx) = channel();
         let _ = ev.send(HostEvent::Ask { from_id: from_id.into(), from_name: from_name.into(), sas: keys.sas.clone(), reply: tx, verified: verified.clone() });
         // Espera a resposta de quem está aqui, de olho na conexão: se o outro
@@ -1348,12 +1386,19 @@ pub struct Listing {
 /// `target_id`: o ID digitado (entra no aperto de mão); `credential`: técnico
 /// de empresa, para provar quem é ao pedir acesso a um Elo Cliente.
 pub fn viewer(cfg: ServerCfg, session: u64, secret: [u8; 16], password: String, my_id: String, my_name: String, downloads: PathBuf, remote: Arc<Mutex<Remote>>, events: Sender<ViewerEvent>, target_id: String, credential: Option<Credential>) -> Handle {
+    viewer_with_code(cfg, session, secret, password, my_id, my_name, downloads, remote, events, target_id, credential, None)
+}
+
+/// Como `viewer`, com o código de suporte que o aparelho mostrou na tela
+/// (técnico aprovado entra sem aceite).
+#[allow(clippy::too_many_arguments)]
+pub fn viewer_with_code(cfg: ServerCfg, session: u64, secret: [u8; 16], password: String, my_id: String, my_name: String, downloads: PathBuf, remote: Arc<Mutex<Remote>>, events: Sender<ViewerEvent>, target_id: String, credential: Option<Credential>, code: Option<String>) -> Handle {
     let (h, rx) = new_handle();
     let h2 = h.clone();
     std::thread::Builder::new()
         .name("elo-visualizador".into())
         .spawn(move || {
-            let who = Who { my_id: &my_id, my_name: &my_name, target_id: &target_id, credential: credential.as_ref() };
+            let who = Who { my_id: &my_id, my_name: &my_name, target_id: &target_id, credential: credential.as_ref(), code };
             let r = viewer_run(&cfg, session, secret, &password, who, &downloads, &remote, &events, &h2, rx);
             let _ = events.send(ViewerEvent::Ended(r.err().unwrap_or_else(|| "sessão encerrada".into())));
         })
@@ -1367,10 +1412,12 @@ struct Who<'a> {
     my_name: &'a str,
     target_id: &'a str,
     credential: Option<&'a Credential>,
+    /// Código de suporte digitado pelo técnico.
+    code: Option<String>,
 }
 
 fn viewer_run(cfg: &ServerCfg, session: u64, secret: [u8; 16], password: &str, who: Who, downloads: &Path, remote: &Arc<Mutex<Remote>>, ev: &Sender<ViewerEvent>, h: &Handle, rx: Receiver<Cmd>) -> Result<(), String> {
-    let Who { my_id, my_name, target_id, credential } = who;
+    let Who { my_id, my_name, target_id, credential, code } = who;
     let mut c = join(cfg, session, secret, false)?;
     c.set_read_timeout(Some(Duration::from_secs(30)));
     let peers = Peers { session, viewer: my_id, host: target_id };
@@ -1381,6 +1428,18 @@ fn viewer_run(cfg: &ServerCfg, session: u64, secret: [u8; 16], password: &str, w
     })?;
     let mut ch = Chan::new(c, &keys);
     ch.fr.set_max(PRE_ACCEPT_FRAME);
+    // `Hello` adiantado: a prova de técnico (com senha; pedindo acesso ela já
+    // foi no aperto de mão) e o código de suporte. Anfitrião antigo ignora.
+    let extras = elo_proto::msg::Extras {
+        proof: credential.filter(|_| keys.mode == AuthMode::Password).map(|c| (c.cert.clone(), elo_proto::cert::prove(&c.secret, &keys.binding))),
+        code: code.filter(|c| !c.trim().is_empty()),
+    };
+    if !extras.is_empty() {
+        let list = extras.to_list();
+        let refs: Vec<&str> = list.iter().map(|s| s.as_str()).collect();
+        let hello = Msg::Hello { name: my_name.into(), from_id: my_id.into() };
+        ch.send_bytes(&elo_proto::msg::with_features(&hello, &refs).map_err(|e| e.to_string())?)?;
+    }
     if keys.mode == AuthMode::Request {
         let _ = ev.send(ViewerEvent::Waiting { sas: keys.sas.clone() });
     }

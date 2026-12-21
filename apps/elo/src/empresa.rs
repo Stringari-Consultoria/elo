@@ -310,6 +310,9 @@ impl EloApp {
                     if theme::primary(ui, Some(Icon::Plus), t!("Nova empresa"), None).clicked() {
                         self.clients.new_company = Some(String::new());
                     }
+                    if self.features.iter().any(|f| f == elo_proto::ctrl::FEATURE_SUPPORT_CODE) && theme::secondary(ui, Some(Icon::Remote), t!("Código de suporte")).clicked() {
+                        self.support_input = Some(String::new());
+                    }
                     ui.add(egui::TextEdit::singleline(&mut self.clients.search).hint_text(t!("Buscar nome, ID ou observação")).desired_width(220.0));
                 });
             });
@@ -510,6 +513,31 @@ impl EloApp {
         let Some(o) = self.overview.clone() else { return ; };
         let p = if self.settings.dark { theme::DARK } else { theme::LIGHT };
         let frame = egui::Frame::new().fill(p.raised).stroke(Stroke::new(1.0, p.border)).corner_radius(CornerRadius::same(12)).inner_margin(Margin::same(22));
+        // Entrar com o código de suporte que a pessoa leu da tela dela.
+        if let Some(code) = self.support_input.as_mut() {
+            let (mut ok, mut close) = (false, false);
+            egui::Modal::new(egui::Id::unique("codigo-suporte")).frame(frame).show(ctx, |ui| {
+                ui.set_width(380.0);
+                ui.label(RichText::new(t!("Entrar com código de suporte")).font(theme::semibold(16.0)).color(p.text));
+                ui.add(egui::Label::new(RichText::new(t!("A pessoa toca em \"Solicitar suporte\" (ou \"Pedir ajuda\") e lê o código da tela. Com ele você entra direto, sem ela precisar aceitar.")).size(12.0).color(p.text2)).wrap());
+                ui.add_space(8.0);
+                let r = ui.add(egui::TextEdit::singleline(code).font(theme::mono(22.0)).hint_text("000 000").char_limit(9).desired_width(f32::INFINITY));
+                r.request_focus();
+                let digits = code.chars().filter(|c| c.is_ascii_digit()).count();
+                ui.add_space(12.0);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ok = ui.add_enabled_ui(digits == 6, |ui| theme::primary(ui, None, t!("Entrar"), None)).inner.clicked() || (digits == 6 && ui.input(|i| i.key_pressed(egui::Key::Enter)));
+                    close = theme::secondary(ui, None, t!("Cancelar")).clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape));
+                });
+            });
+            if ok {
+                let c: String = code.chars().filter(|c| c.is_ascii_digit()).collect();
+                let _ = self.control.tx.send(Command::FindSupport(c));
+                self.support_input = None;
+            } else if close {
+                self.support_input = None;
+            }
+        }
         // Empresa nova.
         if let Some(name) = self.clients.new_company.as_mut() {
             let (mut ok, mut close) = (false, false);
@@ -1174,6 +1202,10 @@ impl EloApp {
                             if big_button(ui, &p, t!("Pedir ajuda"), online).clicked() {
                                 let t = std::mem::take(&mut self.help_text);
                                 let _ = self.control.tx.send(Command::RequestHelp(t));
+                                // Código para passar ao técnico pelo telefone (servidor novo).
+                                if self.features.iter().any(|f| f == elo_proto::ctrl::FEATURE_SUPPORT_CODE) {
+                                    let _ = self.control.tx.send(Command::SupportCode);
+                                }
                             }
                         }
                         Some(None) => {
@@ -1183,9 +1215,11 @@ impl EloApp {
                             });
                             ui.label(RichText::new(t!("Deixe o Elo aberto. Quando aparecer o pedido de acesso, confira o nome do técnico e aceite.")).size(12.5).color(p.text2));
                             ui.add_space(8.0);
+                            self.support_code_card(ui, &p);
                             if theme::secondary(ui, None, t!("Cancelar pedido")).clicked() {
                                 let _ = self.control.tx.send(Command::CancelHelp);
                                 self.help = None;
+                                self.support_code = None;
                             }
                         }
                         Some(Some(name)) => {
@@ -1194,12 +1228,13 @@ impl EloApp {
                                 ui.label(RichText::new(t!("{} vai atender você.", name)).font(theme::semibold(14.0)).color(p.text));
                             });
                             ui.label(RichText::new(t!("Quando aparecer o pedido de acesso, confira se o nome é esse e aceite.")).size(12.5).color(p.text2));
+                            self.support_code_card(ui, &p);
                         }
                     }
                 });
                 ui.add_space(16.0);
                 ui.horizontal(|ui| {
-                    let text = t!("Ninguém acessa este computador sem você aceitar na tela, e você pode encerrar a qualquer momento.");
+                    let text = t!("Só técnicos aprovados acessam, com o seu aceite ou o código que você passar, e você pode encerrar a qualquer momento.");
                     let tw = ui.painter().layout_no_wrap(text.into(), egui::FontId::proportional(11.5), p.muted).size().x + 18.0;
                     ui.add_space(((ui.available_width() - tw) / 2.0).max(0.0));
                     icons::icon(ui, Icon::Lock, 12.0, p.muted);
@@ -1207,6 +1242,25 @@ impl EloApp {
                 });
             });
         });
+    }
+
+    /// Elo Cliente: o código de suporte na tela, para ditar ao técnico.
+    fn support_code_card(&mut self, ui: &mut egui::Ui, p: &Palette) {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        if self.support_code.as_ref().is_some_and(|(_, exp)| *exp <= now) {
+            self.support_code = None;
+        }
+        let Some((code, exp)) = self.support_code.clone() else { return };
+        ui.add_space(10.0);
+        egui::Frame::new().fill(theme::alpha(p.accent, 0.08)).stroke(Stroke::new(1.0, theme::alpha(p.accent, 0.35))).corner_radius(CornerRadius::same(10)).inner_margin(Margin::symmetric(14, 10)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(RichText::new(t!("Falando com um técnico? Passe este código:")).size(12.5).color(p.text2));
+            let pretty = if code.len() == 6 { format!("{} {}", &code[..3], &code[3..]) } else { code.clone() };
+            ui.label(RichText::new(pretty).font(theme::mono(30.0)).color(p.text));
+            ui.add(egui::Label::new(RichText::new(t!("Com ele, o técnico aprovado entra sem pedir aceite. Vale uma vez, por mais {} min.", (exp.saturating_sub(now)).div_ceil(60))).size(11.5).color(p.muted)).wrap());
+        });
+        ui.ctx().request_repaint_after(std::time::Duration::from_secs(20));
+        ui.add_space(8.0);
     }
 
     /// Primeira abertura do Elo Cliente: colar o convite.

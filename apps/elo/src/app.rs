@@ -426,6 +426,13 @@ pub struct EloApp {
     pub access_input: String,
     /// Login pela conta da organização aberto no navegador (o token volta por aqui).
     pub sso_rx: Option<Receiver<Result<String, String>>>,
+    /// Elo Cliente: código de suporte na tela (código, validade): o técnico
+    /// aprovado que digitar entra sem aceite.
+    pub support_code: Option<(String, u64)>,
+    /// Técnico: conexão aberta por um código de suporte (ID, código).
+    pub support_connect: Option<(String, String)>,
+    /// Técnico: janela "Entrar com código de suporte" aberta.
+    pub support_input: Option<String>,
 }
 
 /// Formulário de entrada do técnico.
@@ -527,6 +534,9 @@ impl EloApp {
             access_prompt: None,
             access_input: String::new(),
             sso_rx: None,
+            support_code: None,
+            support_connect: None,
+            support_input: None,
         };
         app.answer.set(app.server_cfg(), app.host_options());
         if !app.settings.onboarded && !app.client_mode() {
@@ -687,7 +697,9 @@ impl EloApp {
         }
         // Elo Cliente com a chave dos técnicos: só técnico aprovado pede acesso.
         let tech_ca = if self.client_mode() { self.settings.company.as_ref().and_then(|c| c.ca_key()) } else { None };
-        HostOptions { passwords, name: self.settings.device_name.clone(), downloads: self.settings.downloads.clone(), default_permissions: self.settings.default_permissions, restart: elo_core::platform::restart_computer, terminal: elo_core::platform::open_terminal, audio: true, id: self.my_id().unwrap_or_default().to_string(), tech_ca }
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        let support_code = self.support_code.as_ref().filter(|(_, exp)| tech_ca.is_some() && *exp > now).map(|(c, _)| c.clone()).unwrap_or_default();
+        HostOptions { passwords, name: self.settings.device_name.clone(), downloads: self.settings.downloads.clone(), default_permissions: self.settings.default_permissions, restart: elo_core::platform::restart_computer, terminal: elo_core::platform::open_terminal, audio: true, id: self.my_id().unwrap_or_default().to_string(), tech_ca, support_code, techs_direct: false }
     }
 
     /// Servidor em uso: o local (se ligado) ou o configurado.
@@ -1010,6 +1022,17 @@ impl EloApp {
                     self.sso_rx = Some(rx);
                     self.toast(t!("Abrindo o login da organização no navegador…"));
                 }
+                Event::SupportCode { code, expires } => {
+                    self.support_code = Some((code, expires));
+                    if self.help.is_none() {
+                        self.help = Some(None);
+                    }
+                }
+                Event::SupportFound { code, id, name } => {
+                    self.toast(t!("Conectando a {}…", name));
+                    self.support_connect = Some((id.clone(), code));
+                    self.connect(id, String::new());
+                }
                 Event::HelpStatus { taken_by } => {
                     if let Some(n) = &taken_by
                         && self.help != Some(taken_by.clone())
@@ -1066,7 +1089,8 @@ impl EloApp {
                     let (tx, rx) = channel();
                     let my = self.my_id().unwrap_or_default().to_string();
                     let credential = self.tech_credential();
-                    let handle = session::viewer(self.server_cfg(), session, secret, password, my, self.settings.device_name.clone(), self.downloads(), remote.clone(), tx, target_id.clone(), credential);
+                    let code = self.support_connect.take().filter(|(t, _)| *t == target_id).map(|(_, c)| c);
+                    let handle = session::viewer_with_code(self.server_cfg(), session, secret, password, my, self.settings.device_name.clone(), self.downloads(), remote.clone(), tx, target_id.clone(), credential, code);
                     let q = self.settings.quality;
                     let (jpeg, fps) = quality(q);
                     let _ = handle.cmd.send(session::Cmd::Quality { jpeg, fps });
@@ -1152,7 +1176,11 @@ impl EloApp {
                         new_asks.push(Ask { session: h.session, from_id, from_name, sas, reply, permissions: h.permissions, at: Instant::now(), verified: verified.is_some() });
                         show = true;
                     }
-                    HostEvent::Started { sas, password, from_name, .. } => {
+                    HostEvent::Started { sas, password, from_name, verified, .. } => {
+                        // O código de suporte vale uma vez.
+                        if password.is_none() && verified.is_some() {
+                            self.support_code = None;
+                        }
                         h.started = true;
                         h.sas = sas;
                         h.from_name = from_name;

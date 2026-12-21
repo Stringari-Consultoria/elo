@@ -78,7 +78,7 @@ pub static EN: &[(&str, &str)] = &[
     ("Atenção: este servidor não usa conexão cifrada (TLS). Só continue se a empresa confirmou que é isso mesmo.", "Warning: this server does not use an encrypted connection (TLS). Only continue if the company confirmed this is expected."),
     ("Convite sem a chave dos técnicos: o computador vai aceitar a chave que o servidor informar no primeiro contato.", "Invite without the technicians' key: the computer will accept the key the server reports on first contact."),
     ("Só técnicos aprovados pela empresa (chave {})", "Only technicians approved by the company (key {})"),
-    ("este computador só aceita técnicos aprovados pela empresa: peça a um administrador para aprovar o seu Elo (Clientes → Técnicos)", "this computer only accepts technicians approved by the company: ask an administrator to approve your Elo (Clients → Technicians)"),
+    ("este computador só aceita técnicos aprovados pela empresa, mesmo com a senha: entre na conta de técnico com o Elo atualizado e peça a um administrador para aprovar o seu Elo (Clientes → Técnicos)", "this computer only accepts technicians approved by the company, even with the password: sign in to the technician account with an up-to-date Elo and ask an administrator to approve your Elo (Clients → Technicians)"),
     ("o outro computador recusou o pedido (muitas tentativas em pouco tempo, ou a conexão foi desviada): tente de novo em alguns minutos", "the other computer refused the request (too many attempts in a short time, or the connection was diverted): try again in a few minutes"),
     ("pedido de acesso recusado: quem pediu não é um técnico aprovado da empresa", "access request refused: the requester is not an approved technician of the company"),
     ("certificado não confere com a chave dos técnicos", "certificate does not match the technicians' key"),
@@ -711,6 +711,19 @@ pub static EN: &[(&str, &str)] = &[
     ("já existe uma conta com esse e-mail: entre com o e-mail e a senha", "an account with this email already exists: sign in with email and password"),
     ("já há um pedido com esse e-mail esperando aprovação: entre com o e-mail e a senha para acompanhar", "a request with this email is already waiting for approval: sign in with email and password to follow it"),
     ("esta organização entra só pela conta dela: use o botão de login da organização", "this organization signs in only with its account: use the organization sign-in button"),
+    // Código de suporte e chave dos técnicos em todo acesso.
+    ("Só técnicos aprovados acessam, com o seu aceite ou o código que você passar, e você pode encerrar a qualquer momento.", "Only approved technicians get in, with your approval or the code you give them, and you can end it at any time."),
+    ("Falando com um técnico? Passe este código:", "Talking to a technician? Give them this code:"),
+    ("Com ele, o técnico aprovado entra sem pedir aceite. Vale uma vez, por mais {} min.", "With it, the approved technician gets in without asking you. It works once, for {} more min."),
+    ("Código de suporte", "Support code"),
+    ("Entrar com código de suporte", "Connect with a support code"),
+    ("A pessoa toca em \"Solicitar suporte\" (ou \"Pedir ajuda\") e lê o código da tela. Com ele você entra direto, sem ela precisar aceitar.", "The person taps \"Request support\" (or \"Ask for help\") and reads you the code on screen. With it you get in right away, without them having to accept."),
+    ("Conectando a {}…", "Connecting to {}…"),
+    ("este aparelho não está ligado a uma empresa de suporte", "this device is not linked to a support company"),
+    ("códigos de suporte demais abertos agora; tente de novo em alguns minutos", "too many support codes open right now; try again in a few minutes"),
+    ("códigos errados demais: espere alguns minutos", "too many wrong codes: wait a few minutes"),
+    ("código de suporte não encontrado ou vencido: peça para a pessoa tocar em \"Solicitar suporte\" de novo", "support code not found or expired: ask the person to tap \"Request support\" again"),
+    ("acesso com senha recusado: quem entrou não é um técnico aprovado da empresa", "password access refused: whoever connected is not a technician approved by the company"),
 ];
 
 /// Trechos das mensagens do núcleo e do servidor com partes variáveis.
@@ -773,4 +786,5 @@ pub static PARTS: &[(&str, &str)] = &[
     ("token de identidade recusado: ", "identity token refused: "),
     ("o provedor de login recusou: ", "the sign-in provider refused: "),
     ("esta organização entra só pela conta dela: use o botão ", "this organization signs in only with its account: use the button "),
+    ("código de suporte", "support code"),
 ];

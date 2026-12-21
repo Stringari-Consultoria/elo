@@ -151,6 +151,8 @@ struct State {
     waiting: Mutex<Vec<TechConn>>,
     /// Provedor do login da organização (descoberta e chaves), guardado.
     oidc: std::sync::Mutex<Option<oidc::Provider>>,
+    /// Códigos de suporte na tela dos aparelhos: código → (ID, nome, validade).
+    support: Mutex<HashMap<String, (String, String, u64)>>,
     /// Proxies que podem falar sem TLS e informar o IP real (além do próprio computador).
     proxies: Vec<(std::net::IpAddr, u8)>,
     /// Conexões abertas por IP (limite contra quem abre milhares).
@@ -567,6 +569,8 @@ async fn control(state: Arc<State>, s: BoxStream, peer: SocketAddr, token: [u8; 
     let mut token_h: Option<String> = None;
     // Login pela conta da organização em andamento: o `nonce` entregue e quando.
     let mut sso_nonce: Option<(String, Instant)> = None;
+    // Códigos de suporte errados digitados nesta conexão (contra adivinhação).
+    let mut support_misses: Vec<Instant> = Vec::new();
     let err = |code: ErrorCode, m: &str| {
         let _ = tx.try_send(FromServer::Error { code, message: m.into() });
     };
@@ -1085,9 +1089,75 @@ async fn control(state: Arc<State>, s: BoxStream, peer: SocketAddr, token: [u8; 
                 state.notify_techs().await;
             }
             ToServer::CancelHelp => {
+                state.support.lock().await.retain(|_, (dev, _, _)| *dev != id);
                 if state.help.lock().await.remove(&id).is_some() {
                     state.notify_techs().await;
                 }
+            }
+            ToServer::SupportCode => {
+                let company = state.gestao.lock().await.company_of(&id);
+                if company.is_none() {
+                    err(ErrorCode::BadRequest, "este aparelho não está ligado a uma empresa de suporte");
+                    continue;
+                }
+                let now = now_secs();
+                let expires = now + elo_proto::ctrl::SUPPORT_CODE_SECS;
+                let code = {
+                    let mut sup = state.support.lock().await;
+                    sup.retain(|_, (dev, _, exp)| *dev != id && *exp > now);
+                    if sup.len() > 50_000 {
+                        err(ErrorCode::RateLimited, "códigos de suporte demais abertos agora; tente de novo em alguns minutos");
+                        continue;
+                    }
+                    // Seis dígitos, sem repetir um código em uso.
+                    let mut code;
+                    loop {
+                        code = format!("{:06}", rand::thread_rng().gen_range(0..1_000_000u32));
+                        if !sup.contains_key(&code) {
+                            break;
+                        }
+                    }
+                    sup.insert(code.clone(), (id.clone(), name.clone(), expires));
+                    code
+                };
+                eprintln!("[ajuda] {id} ({name}) pediu suporte com código");
+                // Aparece também na lista de pedidos de ajuda dos técnicos.
+                state.help.lock().await.entry(id.clone()).or_insert_with(|| HelpRequest { device: id.clone(), name: name.clone(), company, message: String::new(), since: now, taken_by: None });
+                let _ = tx.try_send(FromServer::SupportCode { code, expires });
+                state.notify_techs().await;
+            }
+            ToServer::FindSupport { code } => {
+                let Some((me, _)) = tech.clone() else {
+                    err(ErrorCode::Auth, "entre com a sua conta de técnico");
+                    continue;
+                };
+                support_misses.retain(|t| t.elapsed() < Duration::from_secs(600));
+                if support_misses.len() >= 10 {
+                    err(ErrorCode::RateLimited, "códigos errados demais: espere alguns minutos");
+                    continue;
+                }
+                let code: String = code.chars().filter(|c| c.is_ascii_digit()).collect();
+                let now = now_secs();
+                // Vale uma vez: quem achou o aparelho tira o código da lista.
+                let found = {
+                    let mut sup = state.support.lock().await;
+                    match sup.remove(&code) {
+                        Some(v) if v.2 > now => Some(v),
+                        _ => None,
+                    }
+                };
+                let Some((dev, dev_name, _)) = found else {
+                    support_misses.push(Instant::now());
+                    err(ErrorCode::NotFound, "código de suporte não encontrado ou vencido: peça para a pessoa tocar em \"Solicitar suporte\" de novo");
+                    continue;
+                };
+                eprintln!("[ajuda] {me} usou o código de suporte de {dev} ({dev_name})");
+                state.log_org(serde_json::json!({"evento": "codigo_suporte", "usuario": me, "id": dev, "computador": dev_name, "ip": peer.ip().to_string()})).await;
+                if let Some(h) = state.help.lock().await.get_mut(&dev) {
+                    h.taken_by = Some(me.clone());
+                }
+                state.notify_techs().await;
+                let _ = tx.try_send(FromServer::SupportFound { code, id: dev, name: dev_name });
             }
             ToServer::Manage(m) => {
                 let Some((me, me_name)) = tech.clone() else {
@@ -1890,6 +1960,7 @@ impl Server {
             techs_online: Mutex::new(Vec::new()),
             waiting: Mutex::new(Vec::new()),
             oidc: std::sync::Mutex::new(None),
+            support: Mutex::new(HashMap::new()),
             proxies,
             conns: std::sync::Mutex::new(HashMap::new()),
             notify_queued: std::sync::atomic::AtomicBool::new(false),

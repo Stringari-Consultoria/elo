@@ -26,8 +26,12 @@ impl Shell {
     pub fn open(cols: u16, rows: u16) -> Result<Shell, String> {
         let err = |e: &dyn std::fmt::Display| format!("não foi possível abrir o terminal: {e}");
         let pair = native_pty_system().openpty(size(cols, rows)).map_err(|e| err(&e))?;
-        let mut cmd = CommandBuilder::new_default_prog();
-        if let Some(home) = std::env::var_os(if cfg!(target_os = "windows") { "USERPROFILE" } else { "HOME" }) {
+        // Android: o shell do sistema (não há usuário de login).
+        let mut cmd = if cfg!(target_os = "android") { CommandBuilder::new("/system/bin/sh") } else { CommandBuilder::new_default_prog() };
+        if let Some(home) = crate::platform::shell_home() {
+            cmd.cwd(&home);
+            cmd.env("HOME", home);
+        } else if let Some(home) = std::env::var_os(if cfg!(target_os = "windows") { "USERPROFILE" } else { "HOME" }) {
             cmd.cwd(home);
         }
         cmd.env("TERM", "xterm-256color");

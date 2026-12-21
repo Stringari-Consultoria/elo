@@ -45,6 +45,10 @@ pub enum Event {
     Org(Box<OrgInfo>),
     /// Dados para abrir o login da organização no navegador.
     Sso(Box<SsoStart>),
+    /// Aparelho: código de suporte para mostrar na tela (até `expires`).
+    SupportCode { code: String, expires: u64 },
+    /// Técnico: o aparelho do código de suporte digitado.
+    SupportFound { code: String, id: String, name: String },
 }
 
 /// Quem é este app para o servidor, além do ID: computador de uma empresa
@@ -85,6 +89,11 @@ pub enum Command {
     SsoStart,
     /// ...e manda o token de identidade que ele devolveu.
     SsoLogin { id_token: String },
+    /// Aparelho de empresa: "Solicitar suporte" com código na tela
+    /// (`Event::SupportCode`). `CancelHelp` apaga o código.
+    SupportCode,
+    /// Técnico: acha o aparelho pelo código de suporte (`Event::SupportFound`).
+    FindSupport(String),
 }
 
 pub struct Control {
@@ -175,7 +184,7 @@ fn run(mut cfg: ServerCfg, token: [u8; 32], name: String, mut ident: Identity, r
                         break;
                     }
                     Ok(Command::Logout) => ident.tech_token = None,
-                    Ok(Command::Connect { .. }) | Ok(Command::Login { .. }) | Ok(Command::RequestHelp(_)) | Ok(Command::Register(_)) | Ok(Command::SsoStart) | Ok(Command::SsoLogin { .. }) => {
+                    Ok(Command::Connect { .. }) | Ok(Command::Login { .. }) | Ok(Command::RequestHelp(_)) | Ok(Command::Register(_)) | Ok(Command::SsoStart) | Ok(Command::SsoLogin { .. }) | Ok(Command::SupportCode) | Ok(Command::FindSupport(_)) => {
                         let _ = tx.send(Event::Error("sem conexão com o servidor".into()));
                     }
                     Ok(_) => {}
@@ -193,7 +202,7 @@ fn run(mut cfg: ServerCfg, token: [u8; 32], name: String, mut ident: Identity, r
                     cfg = c;
                     break;
                 }
-                Ok(Command::Connect { .. }) | Ok(Command::Login { .. }) | Ok(Command::RequestHelp(_)) | Ok(Command::Register(_)) | Ok(Command::SsoStart) | Ok(Command::SsoLogin { .. }) => {
+                Ok(Command::Connect { .. }) | Ok(Command::Login { .. }) | Ok(Command::RequestHelp(_)) | Ok(Command::Register(_)) | Ok(Command::SsoStart) | Ok(Command::SsoLogin { .. }) | Ok(Command::SupportCode) | Ok(Command::FindSupport(_)) => {
                     let _ = tx.send(Event::Error("sem conexão com o servidor".into()));
                 }
                 Ok(Command::SetIdentity(i)) => ident = i,
@@ -221,6 +230,8 @@ fn session(cfg: &ServerCfg, token: &[u8; 32], name: &str, ident: &mut Identity, 
     // Servidor com "organizacao"? E o nome dela, se o servidor pediu o código.
     let mut org = false;
     let mut org_name = String::new();
+    // Servidor com "codigo-suporte"?
+    let mut support = false;
     loop {
         while let Ok(cmd) = rx.try_recv() {
             let needs = |what: &str| -> Result<(), String> {
@@ -256,6 +267,9 @@ fn session(cfg: &ServerCfg, token: &[u8; 32], name: &str, ident: &mut Identity, 
                 Command::SsoStart | Command::SsoLogin { .. } => needs("login pela conta da organização")?,
                 Command::RequestHelp(message) if enterprise => send(&mut c, &ToServer::RequestHelp { message })?,
                 Command::CancelHelp if enterprise => send(&mut c, &ToServer::CancelHelp)?,
+                Command::SupportCode if support => send(&mut c, &ToServer::SupportCode)?,
+                Command::FindSupport(code) if support => send(&mut c, &ToServer::FindSupport { code })?,
+                Command::SupportCode | Command::FindSupport(_) => needs("código de suporte")?,
                 Command::Manage(_) | Command::RequestHelp(_) | Command::CancelHelp => needs("empresas")?,
             }
         }
@@ -268,6 +282,7 @@ fn session(cfg: &ServerCfg, token: &[u8; 32], name: &str, ident: &mut Identity, 
                         let features: Vec<String> = if rest.is_empty() { Vec::new() } else { postcard::from_bytes(rest).unwrap_or_default() };
                         enterprise = features.iter().any(|f| f == "empresas");
                         org = features.iter().any(|f| f == "organizacao");
+                        support = features.iter().any(|f| f == elo_proto::ctrl::FEATURE_SUPPORT_CODE);
                         let _ = tx.send(Event::Online { id });
                         let _ = tx.send(Event::Features(features));
                         if enterprise {
@@ -337,6 +352,8 @@ fn session(cfg: &ServerCfg, token: &[u8; 32], name: &str, ident: &mut Identity, 
                     }
                     FromServer::Org(i) => Event::Org(Box::new(i)),
                     FromServer::Sso(s) => Event::Sso(Box::new(s)),
+                    FromServer::SupportCode { code, expires } => Event::SupportCode { code, expires },
+                    FromServer::SupportFound { code, id, name } => Event::SupportFound { code, id, name: elo_proto::plain_text(&name, 80) },
                 };
                 let _ = tx.send(ev);
             }

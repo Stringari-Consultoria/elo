@@ -222,6 +222,50 @@ pub fn features_after(bytes: &[u8]) -> Result<(Msg, Vec<String>), postcard::Erro
     Ok((m, feats))
 }
 
+/// O que quem acessa manda num `Hello` adiantado, logo depois do aperto de
+/// mão (antes do `Welcome`), na lista que vai atrás da mensagem: versões
+/// antigas do anfitrião ignoram o `Hello` e os bytes a mais.
+/// - `proof`: certificado de técnico e assinatura do vínculo desta sessão
+///   (acesso com senha a um aparelho de empresa: a senha sozinha não basta);
+/// - `code`: código de suporte que o aparelho mostrou na tela (entra sem aceite).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Extras {
+    pub proof: Option<(Vec<u8>, Vec<u8>)>,
+    pub code: Option<String>,
+}
+
+const PROOF: &str = "prova=";
+const CODE: &str = "codigo=";
+
+impl Extras {
+    pub fn is_empty(&self) -> bool {
+        self.proof.is_none() && self.code.is_none()
+    }
+
+    pub fn to_list(&self) -> Vec<String> {
+        let mut v = Vec::new();
+        if let Some((cert, sig)) = &self.proof {
+            v.push(format!("{PROOF}{}.{}", crate::cert::to_hex(cert), crate::cert::to_hex(sig)));
+        }
+        if let Some(c) = &self.code {
+            v.push(format!("{CODE}{c}"));
+        }
+        v
+    }
+
+    pub fn from_list(list: &[String]) -> Extras {
+        let mut e = Extras::default();
+        for f in list {
+            if let Some((cert, sig)) = f.strip_prefix(PROOF).and_then(|p| p.split_once('.')) {
+                e.proof = crate::cert::from_hex(cert).zip(crate::cert::from_hex(sig));
+            } else if let Some(c) = f.strip_prefix(CODE) {
+                e.code = Some(c.chars().take(32).collect());
+            }
+        }
+        e
+    }
+}
+
 /// Motivo do `Bye` quando o anfitrião vai reiniciar (o visualizador reconecta).
 pub const BYE_RESTART: &str = "o computador remoto está reiniciando";
 
@@ -255,5 +299,21 @@ mod tests {
         // Anfitrião antigo (sem lista): nenhum recurso.
         let (_, f) = features_after(&postcard::to_stdvec(&welcome()).unwrap()).unwrap();
         assert!(f.is_empty());
+    }
+
+    #[test]
+    fn early_hello_carries_proof_and_code_without_breaking_old_hosts() {
+        let hello = Msg::Hello { name: "técnico".into(), from_id: "1".into() };
+        let e = Extras { proof: Some((vec![1, 2, 3], vec![9; 64])), code: Some("482913".into()) };
+        let list = e.to_list();
+        let refs: Vec<&str> = list.iter().map(|s| s.as_str()).collect();
+        let bytes = with_features(&hello, &refs).unwrap();
+        // Anfitrião antigo: só o Hello (que ele ignora).
+        assert_eq!(postcard::from_bytes::<Msg>(&bytes).unwrap(), hello);
+        let (m, f) = features_after(&bytes).unwrap();
+        assert_eq!(m, hello);
+        assert_eq!(Extras::from_list(&f), e);
+        // Lixo e recursos comuns não viram prova nem código.
+        assert!(Extras::from_list(&["prova=zz.11".into(), "audio".into()]).is_empty());
     }
 }
