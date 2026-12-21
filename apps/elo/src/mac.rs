@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Gabriel Stringari
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Peças no estilo do macOS usadas na tela da sessão: cores do sistema,
-//! botões em cápsula, ícones em quadrado arredondado e alertas.
+//! Peças no estilo do macOS usadas na tela da sessão (com as cores do design
+//! system da Stringari): botões em cápsula, ícones em quadrado arredondado e
+//! alertas.
 
 use egui::{Align2, Color32, CornerRadius, Margin, Painter, Rect, Sense, Stroke, Vec2};
 use stringari_ui::icons::{self, Icon};
@@ -28,34 +29,34 @@ pub struct Mac {
 
 pub const LIGHT: Mac = Mac {
     dark: false,
-    sep: Color32::from_rgba_premultiplied(0, 0, 0, 22),
-    label: Color32::from_rgb(29, 29, 31),
-    label2: Color32::from_rgb(110, 110, 115),
-    label3: Color32::from_rgb(161, 161, 166),
-    accent: Color32::from_rgb(0, 122, 255),
-    green: Color32::from_rgb(52, 199, 89),
-    orange: Color32::from_rgb(255, 149, 0),
-    red: Color32::from_rgb(255, 59, 48),
+    sep: Color32::from_rgb(0xE3, 0xE0, 0xEE),
+    label: Color32::from_rgb(0x1E, 0x1A, 0x2E),
+    label2: Color32::from_rgb(0x5D, 0x58, 0x70),
+    label3: Color32::from_rgb(0xA9, 0xA4, 0xBA),
+    accent: Color32::from_rgb(0x4F, 0x43, 0x94),
+    green: Color32::from_rgb(0x2F, 0x7D, 0x5B),
+    orange: Color32::from_rgb(0x9A, 0x62, 0x00),
+    red: Color32::from_rgb(0xB0, 0x2A, 0x52),
     hover: Color32::from_rgba_premultiplied(0, 0, 0, 10),
-    fill: Color32::from_rgb(233, 233, 235),
+    fill: Color32::from_rgb(0xF1, 0xEF, 0xFA),
     button: Color32::WHITE,
-    raised: Color32::from_rgb(246, 246, 248),
+    raised: Color32::from_rgb(0xFB, 0xFA, 0xFC),
 };
 
 pub const DARK: Mac = Mac {
     dark: true,
     sep: Color32::from_rgba_premultiplied(22, 22, 22, 22),
-    label: Color32::from_rgb(245, 245, 247),
-    label2: Color32::from_rgb(152, 152, 157),
-    label3: Color32::from_rgb(99, 99, 102),
-    accent: Color32::from_rgb(10, 132, 255),
-    green: Color32::from_rgb(48, 209, 88),
-    orange: Color32::from_rgb(255, 159, 10),
-    red: Color32::from_rgb(255, 69, 58),
+    label: Color32::from_rgb(0xF1, 0xEF, 0xFA),
+    label2: Color32::from_rgb(0xB9, 0xB4, 0xCC),
+    label3: Color32::from_rgb(0x6B, 0x65, 0x85),
+    accent: Color32::from_rgb(0x6B, 0x5F, 0xC0),
+    green: Color32::from_rgb(0x4F, 0xBF, 0x8A),
+    orange: Color32::from_rgb(0xE0, 0xA6, 0x4A),
+    red: Color32::from_rgb(0xE8, 0x66, 0x8A),
     hover: Color32::from_rgba_premultiplied(14, 14, 14, 14),
-    fill: Color32::from_rgb(58, 58, 60),
-    button: Color32::from_rgb(72, 72, 75),
-    raised: Color32::from_rgb(40, 40, 43),
+    fill: Color32::from_rgb(0x2E, 0x29, 0x44),
+    button: Color32::from_rgb(0x3A, 0x34, 0x55),
+    raised: Color32::from_rgb(0x25, 0x21, 0x3A),
 };
 
 pub fn of(dark: bool) -> Mac {

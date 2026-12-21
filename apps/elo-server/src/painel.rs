@@ -26,6 +26,9 @@ const INDEX: &str = include_str!("painel/index.html");
 const APP_JS: &str = include_str!("painel/app.js");
 const CSS: &str = include_str!("painel/estilo.css");
 const ICON: &str = include_str!("../../../packaging/icons/elo.svg");
+/// Fontes do design system da Stringari (subconjunto latino, OFL).
+const FONT_SANS: &[u8] = include_bytes!("painel/montserrat.woff2");
+const FONT_MONO: &[u8] = include_bytes!("painel/source-code-pro.woff2");
 
 const COOKIE: &str = "elo_painel";
 /// Validade da sessão no painel.
@@ -141,7 +144,7 @@ impl Response {
             _ => "Error",
         };
         let mut out = format!(
-            "HTTP/1.1 {} {reason}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'\r\n",
+            "HTTP/1.1 {} {reason}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'\r\n",
             self.status,
             self.ctype,
             self.body.len()
@@ -191,6 +194,8 @@ async fn route(state: &Arc<State>, req: &Request, ip: IpAddr, secure: bool, loca
         (true, "/painel/app.js") => return Response::new(200, "text/javascript; charset=utf-8", APP_JS),
         (true, "/painel/estilo.css") => return Response::new(200, "text/css; charset=utf-8", CSS),
         (true, "/painel/elo.svg" | "/favicon.ico") => return Response::new(200, "image/svg+xml", ICON),
+        (true, "/painel/montserrat.woff2") => return Response::new(200, "font/woff2", FONT_SANS),
+        (true, "/painel/source-code-pro.woff2") => return Response::new(200, "font/woff2", FONT_MONO),
         _ => {}
     }
     if !req.path.starts_with("/painel/api/") {

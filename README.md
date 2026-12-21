@@ -651,7 +651,7 @@ additional terms (section 7) described in [NOTICE](NOTICE). In short:
 Versions up to 0.1.6 were published under MIT or Apache 2.0 and remain under
 those licenses.
 
-The fonts in `assets/fonts` (Geist and JetBrains Mono) are distributed under
+The fonts in `assets/fonts` (Montserrat and Source Code Pro) are distributed under
 the SIL Open Font License 1.1. See [NOTICE](NOTICE).
 
 TeamViewer and AnyDesk are trademarks of their respective owners. Elo is not

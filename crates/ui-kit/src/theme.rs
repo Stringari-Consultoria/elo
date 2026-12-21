@@ -73,98 +73,98 @@ const fn hex(rgb: u32) -> Color32 {
 
 pub const DARK: Palette = Palette {
     dark: true,
-    bg: hex(0x0C0E11),
-    chrome: hex(0x101317),
-    surface: hex(0x13161B),
-    panel: hex(0x171A20),
-    sunken: hex(0x0A0B0E),
-    hover: hex(0x1E232A),
-    selected: hex(0x18234A),
-    border: hex(0x23282F),
-    border_strong: hex(0x363D48),
-    text: hex(0xE8EBF0),
-    text2: hex(0xA9B1BD),
-    muted: hex(0x8A94A3),
-    line_no: hex(0x5C6573),
-    line_active: hex(0x1A1E24),
-    accent: hex(0x3A63FF),
-    accent_text: hex(0x8EA6FF),
-    focus: hex(0x6B8BFF),
+    bg: hex(0x13111C),
+    chrome: hex(0x171522),
+    surface: hex(0x1E1A2E),
+    panel: hex(0x221E33),
+    sunken: hex(0x100E18),
+    hover: hex(0x2A2540),
+    selected: hex(0x332B61),
+    border: hex(0x2E2944),
+    border_strong: hex(0x433C5E),
+    text: hex(0xF1EFFA),
+    text2: hex(0xB9B4CC),
+    muted: hex(0x9A95AD),
+    line_no: hex(0x6B6585),
+    line_active: hex(0x25213A),
+    accent: hex(0x6B5FC0),
+    accent_text: hex(0x9A92C9),
+    focus: hex(0x9A92C9),
     on_accent: hex(0xFFFFFF),
-    ai: hex(0x7C55FF),
-    ai_text: hex(0xB79BFF),
-    ai_subtle: hex(0x1F1640),
-    ai_border: hex(0x4A2FB0),
-    success: hex(0x3FCB7E),
-    warning: hex(0xF2A93B),
-    warning_bg: hex(0x2E2210),
-    danger: hex(0xFF6B6B),
-    danger_bg: hex(0x331516),
-    row_alt: hex(0x14171C),
-    raised: hex(0x1A1E24),
-    pressed: hex(0x23282F),
-    dis_text: hex(0x4C5563),
-    dis_bg: hex(0x1A1E24),
-    accent_hover: hex(0x2E52E0),
-    accent_pressed: hex(0x2645C2),
-    success_bg: hex(0x0F2A1C),
-    danger_fill: hex(0xD12F2F),
-    danger_border: hex(0x7A2A2C),
+    ai: hex(0xD33765),
+    ai_text: hex(0xF08DAA),
+    ai_subtle: hex(0x3A1626),
+    ai_border: hex(0x7A2A45),
+    success: hex(0x4FBF8A),
+    warning: hex(0xE0A64A),
+    warning_bg: hex(0x2E2414),
+    danger: hex(0xE8668A),
+    danger_bg: hex(0x3A1626),
+    row_alt: hex(0x1A1727),
+    raised: hex(0x25213A),
+    pressed: hex(0x2E2944),
+    dis_text: hex(0x5C5674),
+    dis_bg: hex(0x221E33),
+    accent_hover: hex(0x5D50B0),
+    accent_pressed: hex(0x4F4394),
+    success_bg: hex(0x15291F),
+    danger_fill: hex(0xB02A52),
+    danger_border: hex(0x7A2A45),
     scrim: Color32::from_rgba_premultiplied(0, 0, 0, 140),
-    kw: hex(0x8EA6FF),
-    func: hex(0xD19BFF),
+    kw: hex(0x9A92C9),
+    func: hex(0xF08DAA),
     string: hex(0x6FD49B),
-    num: hex(0xF2A93B),
+    num: hex(0xE0A64A),
     ty: hex(0x5ED3DB),
-    comment: hex(0x7A8494),
+    comment: hex(0x7E7896),
 };
 
 pub const LIGHT: Palette = Palette {
     dark: false,
-    bg: hex(0xF7F8FA),
-    chrome: hex(0xF1F3F6),
+    bg: hex(0xFBFAFC),
+    chrome: hex(0xF6F4FA),
     surface: hex(0xFFFFFF),
-    panel: hex(0xFBFCFD),
-    sunken: hex(0xF1F3F6),
-    hover: hex(0xEEF1F5),
-    selected: hex(0xEBF0FF),
-    border: hex(0xE6E9EE),
-    border_strong: hex(0xD3D8E0),
-    text: hex(0x13161B),
-    text2: hex(0x4C5563),
-    muted: hex(0x677181),
-    line_no: hex(0x8A94A3),
-    line_active: hex(0xF4F6FA),
-    accent: hex(0x2E5BFF),
-    accent_text: hex(0x2449D8),
-    focus: hex(0x2E5BFF),
+    panel: hex(0xFBFAFC),
+    sunken: hex(0xF1EFFA),
+    hover: hex(0xF1EFFA),
+    selected: hex(0xE4E1F3),
+    border: hex(0xE3E0EE),
+    border_strong: hex(0xCBC6DD),
+    text: hex(0x1E1A2E),
+    text2: hex(0x5D5870),
+    muted: hex(0x75708A),
+    line_no: hex(0x9A95AD),
+    line_active: hex(0xF6F4FA),
+    accent: hex(0x4F4394),
+    accent_text: hex(0x4F4394),
+    focus: hex(0x4F4394),
     on_accent: hex(0xFFFFFF),
-    ai: hex(0x6A3FF0),
-    ai_text: hex(0x5A2FD9),
-    ai_subtle: hex(0xF3EFFF),
-    ai_border: hex(0xC9B8FF),
-    success: hex(0x1F8A4C),
-    warning: hex(0x8F5600),
-    warning_bg: hex(0xFFF1D9),
-    danger: hex(0xC02626),
-    danger_bg: hex(0xFDE8E8),
-    row_alt: hex(0xF7F8FA),
+    ai: hex(0xD33765),
+    ai_text: hex(0xB02A52),
+    ai_subtle: hex(0xFBE6EC),
+    ai_border: hex(0xF2B3C6),
+    success: hex(0x2F7D5B),
+    warning: hex(0x9A6200),
+    warning_bg: hex(0xFBF0DC),
+    danger: hex(0xB02A52),
+    danger_bg: hex(0xFBE6EC),
+    row_alt: hex(0xFBFAFC),
     raised: hex(0xFFFFFF),
-    pressed: hex(0xE6E9EE),
-    dis_text: hex(0xA0A8B4),
-    dis_bg: hex(0xF1F3F6),
-    accent_hover: hex(0x1F47E0),
-    accent_pressed: hex(0x1A3BC0),
-    success_bg: hex(0xE3F5EA),
-    danger_fill: hex(0xC02626),
-    danger_border: hex(0xF4B4B4),
-    scrim: Color32::from_rgba_premultiplied(6, 7, 9, 82),
-    kw: hex(0x2449D8),
-    func: hex(0x8A3FC7),
-    string: hex(0x1F7A4D),
-    num: hex(0xB4540A),
-    ty: hex(0x0E7C86),
-    comment: hex(0x677181),
+    pressed: hex(0xE3E0EE),
+    dis_text: hex(0xA9A4BA),
+    dis_bg: hex(0xF1EFFA),
+    accent_hover: hex(0x3F3577),
+    accent_pressed: hex(0x332B61),
+    success_bg: hex(0xE3F2EA),
+    danger_fill: hex(0xB02A52),
+    danger_border: hex(0xF2B3C6),
+    scrim: Color32::from_rgba_premultiplied(14, 12, 22, 122),
+    kw: hex(0x4F4394),
+    func: hex(0xB02A52),
+    string: hex(0x2F7D5B),
+    num: hex(0x9A6200),
+    ty: hex(0x3F3577),
+    comment: hex(0x75708A),
 };
 
 pub fn pal(ui: &egui::Ui) -> Palette {
@@ -181,11 +181,11 @@ pub mod radius {
     pub const SM: u8 = 6;
     pub const MD: u8 = 8;
     pub const LG: u8 = 12;
-    pub const XL: u8 = 16;
+    pub const XL: u8 = 20;
 }
 
-pub const MEDIUM: &str = "geist-medium";
-pub const SEMIBOLD: &str = "geist-semibold";
+pub const MEDIUM: &str = "montserrat-medium";
+pub const SEMIBOLD: &str = "montserrat-semibold";
 
 pub fn medium(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name(MEDIUM.into()))
@@ -208,23 +208,23 @@ pub fn install_fonts(ctx: &egui::Context) {
     };
     add(
         &mut fonts,
-        "geist",
-        include_bytes!("../../../assets/fonts/Geist-Regular.ttf"),
+        "montserrat",
+        include_bytes!("../../../assets/fonts/Montserrat-Regular.ttf"),
     );
     add(
         &mut fonts,
         MEDIUM,
-        include_bytes!("../../../assets/fonts/Geist-Medium.ttf"),
+        include_bytes!("../../../assets/fonts/Montserrat-Medium.ttf"),
     );
     add(
         &mut fonts,
         SEMIBOLD,
-        include_bytes!("../../../assets/fonts/Geist-SemiBold.ttf"),
+        include_bytes!("../../../assets/fonts/Montserrat-SemiBold.ttf"),
     );
     add(
         &mut fonts,
-        "jbmono",
-        include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf"),
+        "sourcecode",
+        include_bytes!("../../../assets/fonts/SourceCodePro-Regular.ttf"),
     );
 
     // As fontes padrão ficam como reserva (símbolos e outros alfabetos).
@@ -245,10 +245,10 @@ pub fn install_fonts(ctx: &egui::Context) {
     };
     fonts
         .families
-        .insert(FontFamily::Proportional, with("geist", &fallback));
+        .insert(FontFamily::Proportional, with("montserrat", &fallback));
     fonts
         .families
-        .insert(FontFamily::Monospace, with("jbmono", &mono_fallback));
+        .insert(FontFamily::Monospace, with("sourcecode", &mono_fallback));
     fonts
         .families
         .insert(FontFamily::Name(MEDIUM.into()), with(MEDIUM, &fallback));
@@ -702,14 +702,14 @@ pub fn field_label(ui: &mut egui::Ui, text: &str) {
     ui.label(RichText::new(text).color(p.text2).font(medium(12.0)));
 }
 
-/// Marca do produto: ícone em branco sobre Cobalto.
+/// Marca do produto: ícone em branco sobre o roxo.
 pub fn logo(ui: &mut egui::Ui, size: f32, mark: Icon) -> egui::Response {
     let p = pal(ui);
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size), egui::Sense::hover());
     ui.painter().rect_filled(
         rect,
         CornerRadius::same((size * 0.25) as u8),
-        if p.dark { p.accent } else { hex(0x2E5BFF) },
+        p.accent,
     );
     icons::paint(
         ui.painter(),

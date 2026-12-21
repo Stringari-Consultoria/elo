@@ -2079,7 +2079,7 @@ fn files_panel(ui: &mut egui::Ui, m: &mac::Mac, v: &mut ViewSession, downloads: 
                 shown += 1;
                 let (text, sub) = if sel { (Color32::WHITE, Color32::from_white_alpha(210)) } else { (m.label, m.label2) };
                 let ic = egui::Rect::from_center_size(egui::pos2(rect.left() + 15.0, rect.center().y), Vec2::splat(16.0));
-                let folder = Color32::from_rgb(100, 180, 250);
+                let folder = Color32::from_rgb(0x9A, 0x92, 0xC9);
                 icons::paint(p, ic, if in_drives { Icon::Database } else if e.dir { Icon::Folder } else { Icon::File }, if sel { Color32::WHITE } else if e.dir { folder } else { m.label2 });
                 let mut job = egui::text::LayoutJob::simple_singleline(e.name.clone(), egui::FontId::proportional(12.5), text);
                 job.wrap = egui::text::TextWrapping { max_width: (size_x - 110.0).max(40.0), max_rows: 1, break_anywhere: true, overflow_character: Some('…') };
@@ -2293,7 +2293,7 @@ fn perm_chip(ui: &mut egui::Ui, m: &mac::Mac, icon: Icon, label: &str, on: bool,
 
 /// Painel lateral da sessão (chat, arquivos): material escuro, como a tela.
 fn session_panel_frame() -> egui::Frame {
-    egui::Frame::new().fill(Color32::from_rgb(30, 30, 33)).stroke(Stroke::new(1.0, Color32::from_white_alpha(16))).inner_margin(Margin::same(14))
+    egui::Frame::new().fill(Color32::from_rgb(0x1E, 0x1A, 0x2E)).stroke(Stroke::new(1.0, Color32::from_white_alpha(16))).inner_margin(Margin::same(14))
 }
 
 /// "agora", "há 5 min", "há 3 h", "ontem", "há 4 dias", "há 2 meses".
@@ -2508,13 +2508,13 @@ pub enum SessAct {
 }
 
 /// Cores da barra de vidro (sempre escura, sobre a tela remota, em qualquer tema).
-const GLASS_TEXT: Color32 = Color32::from_rgb(240, 242, 246);
-const GLASS_TEXT2: Color32 = Color32::from_rgb(196, 201, 212);
-const GLASS_MUTED: Color32 = Color32::from_rgb(138, 145, 160);
-const GLASS_RED: Color32 = Color32::from_rgb(235, 77, 75);
-const GLASS_BLUE: Color32 = Color32::from_rgb(52, 108, 250);
-const GLASS_GREEN: Color32 = Color32::from_rgb(52, 199, 89);
-const GLASS_AMBER: Color32 = Color32::from_rgb(255, 176, 32);
+const GLASS_TEXT: Color32 = Color32::from_rgb(0xF1, 0xEF, 0xFA);
+const GLASS_TEXT2: Color32 = Color32::from_rgb(0xC9, 0xC4, 0xDA);
+const GLASS_MUTED: Color32 = Color32::from_rgb(0x9A, 0x95, 0xAD);
+const GLASS_RED: Color32 = Color32::from_rgb(0xD3, 0x37, 0x65);
+const GLASS_BLUE: Color32 = Color32::from_rgb(0x6B, 0x5F, 0xC0);
+const GLASS_GREEN: Color32 = Color32::from_rgb(0x4F, 0xBF, 0x8A);
+const GLASS_AMBER: Color32 = Color32::from_rgb(0xE0, 0xA6, 0x4A);
 /// Espaço reservado no alto para a barra (fora da tela cheia).
 const BAR_BAND: f32 = 68.0;
 
@@ -2656,7 +2656,7 @@ fn glass_divider(ui: &mut egui::Ui, across: bool) {
 fn glass_number(ui: &mut egui::Ui, label: &str, tip: &str, active: bool) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(36.0), Sense::click());
     let hover = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.12);
-    let fill = if active { Color32::from_rgb(99, 99, 104) } else { Color32::from_white_alpha((22.0 * hover) as u8) };
+    let fill = if active { Color32::from_rgb(0x4A, 0x43, 0x66) } else { Color32::from_white_alpha((22.0 * hover) as u8) };
     ui.painter().circle_filled(rect.center(), 15.0, fill);
     let color = if active { Color32::WHITE } else { GLASS_MUTED.lerp_to_gamma(GLASS_TEXT, hover) };
     ui.painter().text(rect.center(), Align2::CENTER_CENTER, label, theme::semibold(13.0), color);
@@ -2692,7 +2692,7 @@ fn glass_segments(ui: &mut egui::Ui, id: egui::Id, labels: &[String], tips: &[St
     let pill = egui::Rect::from_min_size(egui::pos2(px, rects[cur].top()), Vec2::new(pw, h - 2.0 * pad));
     let pr = CornerRadius::same((r - pad) as u8);
     painter.add(egui::Shadow { offset: [0, 2], blur: 6, spread: 0, color: Color32::from_black_alpha(90) }.as_shape(pill, pr));
-    painter.rect_filled(pill, pr, Color32::from_rgb(99, 99, 104));
+    painter.rect_filled(pill, pr, Color32::from_rgb(0x4A, 0x43, 0x66));
     glass_shine(painter, pill, r);
     let mut pick = None;
     for (i, rr) in rects.iter().enumerate() {
@@ -3166,7 +3166,7 @@ fn session_bar(ui: &mut egui::Ui, v: &mut ViewSession, idx: usize, fav: bool, fu
                                 p.circle_stroke(av, 18.0, Stroke::new(1.0, Color32::from_white_alpha(40)));
                                 icons::paint(p, egui::Rect::from_center_size(av, Vec2::splat(18.0)), Icon::Monitor, Color32::WHITE);
                                 let dot = av + Vec2::new(13.0, 13.0);
-                                p.circle_filled(dot, 5.5, Color32::from_rgb(30, 33, 41));
+                                p.circle_filled(dot, 5.5, Color32::from_rgb(0x1E, 0x1A, 0x2E));
                                 p.circle_filled(dot, 4.0, if v.connected { color } else { GLASS_AMBER });
                             };
                             if right {
@@ -3258,7 +3258,7 @@ fn session_bar(ui: &mut egui::Ui, v: &mut ViewSession, idx: usize, fav: bool, fu
                         let hover = ui.ctx().animate_bool_with_time(end.id, end.hovered(), 0.12);
                         let p = ui.painter();
                         p.add(egui::Shadow { offset: [0, 3], blur: 12, spread: 0, color: theme::alpha(GLASS_RED, 0.25 + 0.25 * hover) }.as_shape(rect, CornerRadius::same(18)));
-                        p.rect_filled(rect, CornerRadius::same(18), GLASS_RED.lerp_to_gamma(Color32::from_rgb(255, 104, 100), hover));
+                        p.rect_filled(rect, CornerRadius::same(18), GLASS_RED.lerp_to_gamma(Color32::from_rgb(0xE8, 0x66, 0x8A), hover));
                         glass_shine(p, rect, 18.0);
                         let ic = if compact { rect.center() } else { egui::pos2(rect.left() + 21.0, rect.center().y) };
                         icons::paint(p, egui::Rect::from_center_size(ic, Vec2::splat(16.0)), Icon::Power, Color32::WHITE);
@@ -3448,7 +3448,7 @@ fn more_menu(button: &egui::Response, id: egui::Id, v: &mut ViewSession, right: 
                         egui::Popup::close_id(ui.ctx(), id);
                     }
                 }
-                if glass_row(ui, Icon::Refresh, t!("Reiniciar o computador…"), ctrl, Color32::from_rgb(255, 128, 124))
+                if glass_row(ui, Icon::Refresh, t!("Reiniciar o computador…"), ctrl, Color32::from_rgb(0xF0, 0x8D, 0xAA))
                     .on_hover_text(t!("Reinicia o outro computador e reconecta quando ele voltar"))
                     .on_disabled_hover_text(denied)
                     .clicked()
@@ -3482,7 +3482,7 @@ fn more_menu(button: &egui::Response, id: egui::Id, v: &mut ViewSession, right: 
                         v.confirm_rescue = Some(Rescue::RestartSession);
                         egui::Popup::close_id(ui.ctx(), id);
                     }
-                    if glass_row(ui, Icon::Power, t!("Reinício de emergência (S, U, B)…"), ctrl, Color32::from_rgb(255, 128, 124))
+                    if glass_row(ui, Icon::Power, t!("Reinício de emergência (S, U, B)…"), ctrl, Color32::from_rgb(0xF0, 0x8D, 0xAA))
                         .on_hover_text(t!("Alt+SysRq S, U, B: para quando o computador não reinicia do jeito normal"))
                         .on_disabled_hover_text(denied)
                         .clicked()

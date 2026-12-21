@@ -1,51 +1,62 @@
 /* SPDX-FileCopyrightText: 2026 Gabriel Stringari */
 /* SPDX-License-Identifier: AGPL-3.0-only */
 :root {
-  --fundo: #f5f6f8;
+  /* Design system da Stringari (tokens do site). */
+  --fundo: #fbfafc;
   --superficie: #ffffff;
-  --afundado: #eef0f4;
-  --borda: #e3e6ec;
-  --texto: #15171c;
-  --texto2: #5b6170;
-  --texto3: #8a909c;
-  --acento: #3d63ff;
-  --acento-fraco: #e8edff;
-  --ok: #1b8a4b;
-  --ok-fraco: #e3f5ea;
-  --alerta: #b36b00;
-  --alerta-fraco: #fdf1dc;
-  --perigo: #c62828;
+  --afundado: #f1effa;
+  --borda: #e3e0ee;
+  --texto: #1e1a2e;
+  --texto2: #5d5870;
+  --texto3: #75708a;
+  --acento: #4f4394;
+  --acento-forte: #3f3577;
+  --acento-fraco: #e4e1f3;
+  --ok: #2f7d5b;
+  --ok-fraco: #e3f2ea;
+  --alerta: #9a6200;
+  --alerta-fraco: #fbf0dc;
+  --perigo: #b02a52;
   --raio: 12px;
   color-scheme: light dark;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --fundo: #111318;
-    --superficie: #1a1d24;
-    --afundado: #15171d;
-    --borda: #2a2e38;
-    --texto: #eceef3;
-    --texto2: #a3a9b6;
-    --texto3: #6f7684;
-    --acento: #6b8bff;
-    --acento-fraco: #1f2747;
-    --ok: #4cc47f;
-    --ok-fraco: #17301f;
-    --alerta: #f0a83a;
-    --alerta-fraco: #33270f;
-    --perigo: #ff6b6b;
+    --fundo: #13111c;
+    --superficie: #1e1a2e;
+    --afundado: #171522;
+    --borda: #2e2944;
+    --texto: #f1effa;
+    --texto2: #b9b4cc;
+    --texto3: #7e7896;
+    --acento: #6b5fc0;
+    --acento-forte: #5d50b0;
+    --acento-fraco: #332b61;
+    --ok: #4fbf8a;
+    --ok-fraco: #15291f;
+    --alerta: #e0a64a;
+    --alerta-fraco: #2e2414;
+    --perigo: #e8668a;
   }
+}
+@font-face {
+  font-family: "Montserrat"; font-weight: 100 900; font-display: swap;
+  src: url(/painel/montserrat.woff2) format("woff2");
+}
+@font-face {
+  font-family: "Source Code Pro"; font-weight: 200 900; font-display: swap;
+  src: url(/painel/source-code-pro.woff2) format("woff2");
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; }
 body {
-  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Inter, Roboto, sans-serif;
+  font: 14px/1.5 Montserrat, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   background: var(--fundo);
   color: var(--texto);
 }
 [hidden] { display: none !important; }
 a { color: var(--acento); }
-.mono { font-family: ui-monospace, "JetBrains Mono", "Cascadia Mono", Menlo, monospace; font-size: 12.5px; }
+.mono { font-family: "Source Code Pro", ui-monospace, "Cascadia Mono", Menlo, monospace; font-size: 12.5px; }
 .quebra { word-break: break-all; }
 
 .topo {
@@ -69,7 +80,9 @@ a { color: var(--acento); }
   background: var(--acento); color: #fff;
 }
 .botao:disabled { opacity: .6; cursor: default; }
+.botao:hover:not(:disabled) { background: var(--acento-forte); border-color: var(--acento-forte); }
 .botao.secundario { background: var(--superficie); color: var(--texto); border-color: var(--borda); }
+.botao.secundario:hover:not(:disabled) { background: var(--afundado); border-color: var(--borda); }
 .botao.fantasma { background: transparent; color: var(--texto2); border-color: var(--borda); padding: 6px 12px; font-weight: 500; }
 
 .entrar { display: grid; place-items: center; min-height: calc(100vh - 60px); padding: 24px; }
