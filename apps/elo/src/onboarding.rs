@@ -113,7 +113,7 @@ impl EloApp {
         egui::Modal::new(egui::Id::unique("boas-vindas")).frame(egui::Frame::new().fill(p.raised).stroke(Stroke::new(1.0, p.border)).corner_radius(CornerRadius::same(14)).inner_margin(Margin::same(26))).show(ctx, |ui| {
             ui.set_width(520.0);
             ui.horizontal(|ui| {
-                theme::logo(ui, 30.0, Icon::Remote);
+                crate::ui::elo_logo(ui, 30.0);
                 ui.add_space(4.0);
                 ui.label(RichText::new("Elo").font(theme::semibold(16.0)).color(p.text));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| steps(ui, &p, ob.step));

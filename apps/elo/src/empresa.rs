@@ -1361,7 +1361,7 @@ impl EloApp {
     /// Primeira abertura do Elo Cliente: colar o convite.
     fn client_setup(&mut self, ui: &mut egui::Ui, p: &Palette) {
         ui.add_space(30.0);
-        theme::logo(ui, 44.0, Icon::Remote);
+        crate::ui::elo_logo(ui, 44.0);
         ui.add_space(10.0);
         ui.label(RichText::new(crate::variant::app_name()).font(theme::semibold(22.0)).color(p.text));
         ui.label(RichText::new(t!("Cole o código de convite enviado pela empresa que dá suporte a este computador.")).size(13.0).color(p.text2));

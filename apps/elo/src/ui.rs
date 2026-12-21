@@ -225,7 +225,7 @@ impl EloApp {
     fn top_bar(&mut self, ui: &mut egui::Ui) {
         let p = pal(ui);
         ui.horizontal_centered(|ui| {
-            theme::logo(ui, 20.0, Icon::Remote);
+            elo_logo(ui, 20.0);
             ui.label(RichText::new(crate::variant::app_name()).font(theme::semibold(14.0)).color(p.text));
             ui.add_space(2.0);
             by_stringari(ui, &p);
@@ -1867,6 +1867,25 @@ fn by_stringari(ui: &mut egui::Ui, p: &theme::Palette) {
     })
     .response
     .on_hover_text("Stringari Consultoria & Tech");
+}
+
+/// O ícone do Elo (carregado uma vez por janela).
+fn elo_icon(ctx: &egui::Context) -> egui::TextureHandle {
+    let id = egui::Id::unique("icone-elo");
+    if let Some(t) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id)) {
+        return t;
+    }
+    let img = image::load_from_memory(include_bytes!("../../../packaging/icons/elo-256.png")).map(|i| i.to_rgba8()).unwrap_or_default();
+    let color = egui::ColorImage::from_rgba_unmultiplied([img.width() as usize, img.height() as usize], img.as_raw());
+    let t = ctx.load_texture("icone-elo", color, egui::TextureOptions::LINEAR);
+    ctx.data_mut(|d| d.insert_temp(id, t.clone()));
+    t
+}
+
+/// A marca do Elo na interface: o mesmo ícone do app.
+pub(crate) fn elo_logo(ui: &mut egui::Ui, size: f32) -> egui::Response {
+    let t = elo_icon(ui.ctx());
+    ui.add(egui::Image::new(&t).fit_to_exact_size(Vec2::splat(size)))
 }
 
 /// O símbolo da Stringari (carregado uma vez por janela).

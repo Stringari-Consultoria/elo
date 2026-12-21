@@ -25,6 +25,7 @@ use crate::{BoxStream, State, gestao, now_secs};
 const INDEX: &str = include_str!("painel/index.html");
 const APP_JS: &str = include_str!("painel/app.js");
 const CSS: &str = include_str!("painel/estilo.css");
+const ICON: &str = include_str!("../../../packaging/icons/elo.svg");
 
 const COOKIE: &str = "elo_painel";
 /// Validade da sessão no painel.
@@ -189,6 +190,7 @@ async fn route(state: &Arc<State>, req: &Request, ip: IpAddr, secure: bool, loca
         (true, "/painel/") => return Response::new(200, "text/html; charset=utf-8", INDEX),
         (true, "/painel/app.js") => return Response::new(200, "text/javascript; charset=utf-8", APP_JS),
         (true, "/painel/estilo.css") => return Response::new(200, "text/css; charset=utf-8", CSS),
+        (true, "/painel/elo.svg" | "/favicon.ico") => return Response::new(200, "image/svg+xml", ICON),
         _ => {}
     }
     if !req.path.starts_with("/painel/api/") {
