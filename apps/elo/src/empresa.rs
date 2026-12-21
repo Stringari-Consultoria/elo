@@ -131,7 +131,6 @@ impl EloApp {
     // ── Conta de técnico (nas configurações) ──────────────────────────
 
     pub fn tech_section(&mut self, ui: &mut egui::Ui, p: &Palette) {
-        ui.label(RichText::new(t!("Conta de técnico")).font(theme::semibold(13.0)).color(p.text));
         if let Some(t) = self.settings.tech.clone().filter(|t| t.pending) {
             ui.horizontal(|ui| {
                 theme::dot(ui, p.warning, 8.0);
@@ -1288,7 +1287,7 @@ impl EloApp {
                 });
                 ui.add_space(16.0);
                 ui.horizontal(|ui| {
-                    let text = t!("Só técnicos aprovados acessam, com o seu aceite ou o código que você passar, e você pode encerrar a qualquer momento.");
+                    let text = t!("Só técnicos aprovados acessam, com o seu aceite ou pelo código de suporte, e você pode encerrar a qualquer momento.");
                     let tw = ui.painter().layout_no_wrap(text.into(), egui::FontId::proportional(11.5), p.muted).size().x + 18.0;
                     ui.add_space(((ui.available_width() - tw) / 2.0).max(0.0));
                     icons::icon(ui, Icon::Lock, 12.0, p.muted);

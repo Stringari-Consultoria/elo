@@ -1246,6 +1246,8 @@ impl EloApp {
         }
         ctx.request_repaint_after(std::time::Duration::from_secs(2));
         let Some((_, st)) = &self.panel else { return };
+        // O mesmo painel no navegador (o servidor aceita http do próprio computador).
+        let web = self.local.server.as_ref().map(|s| format!("http://127.0.0.1:{}/painel/", s.local_addr.port()));
         let mut close = false;
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
         let ago = |t: u64| -> String {
@@ -1268,6 +1270,11 @@ impl EloApp {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if theme::icon_button(ui, Icon::Close, t!("Fechar"), false).clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                         close = true;
+                    }
+                    if let Some(url) = &web
+                        && theme::secondary(ui, Some(Icon::Globe), t!("Abrir no navegador")).on_hover_text(t!("Painel completo, com técnicos e atualização. Entre com um técnico administrador.")).clicked()
+                    {
+                        open_url(url);
                     }
                 });
             });
@@ -1347,294 +1354,354 @@ impl EloApp {
         if self.probe.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
         }
-        let max_h = (ctx.content_rect().height() - 150.0).max(240.0);
-        egui::Modal::new(egui::Id::unique("settings")).frame(egui::Frame::new().fill(p.raised).stroke(Stroke::new(1.0, p.border)).corner_radius(CornerRadius::same(12)).inner_margin(Margin::same(22))).show(ctx, |ui| {
-            ui.set_width(480.0);
-            ui.label(RichText::new(t!("Configurações")).font(theme::semibold(17.0)).color(p.text));
-            ui.add_space(8.0);
-            egui::ScrollArea::vertical().max_height(max_h).auto_shrink([false, true]).show(ui, |ui| {
-            theme::field_label(ui, t!("Idioma"));
-            let langs = [("auto", t!("Automático (o do sistema)")), ("pt", "Português"), ("en", "English")];
-            let current = langs.iter().find(|(k, _)| *k == self.settings.language).map(|(_, n)| *n).unwrap_or(langs[0].1);
-            let mut lang = self.settings.language.clone();
-            egui::ComboBox::from_id_salt("idioma").selected_text(current).width(ui.available_width()).show_ui(ui, |ui| {
-                for (k, n) in langs {
-                    ui.selectable_value(&mut lang, k.to_string(), n);
-                }
-            });
-            if lang != self.settings.language {
-                // Vale na hora (e fica salvo mesmo se cancelar o resto).
-                self.settings.language = lang;
-                crate::i18n::set(&self.settings.language);
-                let mut disk = crate::settings::Settings::load();
-                disk.language = self.settings.language.clone();
-                disk.save();
-            }
-            ui.add_space(6.0);
-            theme::field_label(ui, t!("Nome deste computador"));
-            ui.add(egui::TextEdit::singleline(&mut self.settings.device_name).desired_width(f32::INFINITY));
-            ui.add_space(6.0);
-            ui.checkbox(&mut self.autostart, t!("Iniciar o Elo junto com o computador")).on_hover_text(t!("Abre na bandeja ao entrar no sistema, para continuar acessível depois de reiniciar."));
-            if crate::autologin::conf_path().is_some() && !self.client_mode() {
-                ui.add_enabled_ui(self.autologin_job.is_none(), |ui| {
-                    ui.checkbox(&mut self.autologin, t!("Entrar sozinho se a sessão cair (login automático)")).on_hover_text(t!(
-                        "Se a sessão cair ou o computador reiniciar, ele entra sozinho no seu usuário 10 s depois da tela de login, e o Elo volta a aceitar conexões sem ninguém aqui. Quem estiver na frente do computador também entra sem senha. Pede a senha de administrador e vale a partir do próximo reinício."
-                    ));
-                });
-            }
-            ui.add_enabled_ui(self.tray.is_some(), |ui| {
-                ui.checkbox(&mut self.settings.close_to_tray, t!("Ao fechar a janela, continuar rodando na bandeja"))
-                    .on_hover_text(t!("O Elo fica perto do relógio e continua aceitando conexões. Para sair, use \"Sair do Elo\" no menu do ícone."))
-                    .on_disabled_hover_text(t!("A bandeja do sistema não está disponível (no GNOME, precisa da extensão AppIndicator)."));
-            });
-            let client = self.client_mode();
-            if !client {
-                ui.add_space(6.0);
-                theme::field_label(ui, t!("Senha fixa (acesso não assistido)"));
-                ui.add(egui::TextEdit::singleline(&mut self.new_permanent).password(true).hint_text(if self.settings.permanent().is_none() { t!("mínimo de 8 caracteres") } else { t!("•••••••• (digite para trocar)") }).desired_width(f32::INFINITY));
-                if !self.new_permanent.is_empty() && self.new_permanent.len() < 8 {
-                    ui.label(RichText::new(t!("Use pelo menos 8 caracteres.")).size(11.5).color(p.danger));
-                }
-            }
-            ui.add_space(6.0);
-            ui.label(RichText::new(t!("Permissões padrão para quem acessa")).size(12.0).color(p.muted));
-            ui.checkbox(&mut self.settings.default_permissions.control, t!("Controlar mouse e teclado"));
-            ui.checkbox(&mut self.settings.default_permissions.clipboard, t!("Área de transferência"));
-            ui.checkbox(&mut self.settings.default_permissions.files, t!("Transferir arquivos"));
-            ui.add_space(6.0);
-            theme::field_label(ui, t!("Arquivos recebidos em"));
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(self.settings.downloads.display().to_string()).font(theme::mono(11.5)).color(p.text2));
-                if ui.small_button(t!("Escolher…")).clicked()
-                    && let Some(d) = rfd::FileDialog::new().pick_folder()
-                {
-                    self.settings.downloads = d;
-                }
-            });
-            ui.add_space(6.0);
-            theme::field_label(ui, t!("Barra durante o acesso"));
-            ui.horizontal(|ui| {
-                ui.radio_value(&mut self.settings.bar_right, false, t!("No alto"));
-                ui.radio_value(&mut self.settings.bar_right, true, t!("Na lateral direita"));
-            });
-            ui.add_space(8.0);
-            ui.separator();
-            ui.label(RichText::new(t!("Atualizações")).font(theme::semibold(13.0)).color(p.text));
-            let store = self.updater.install == crate::update::Install::Store;
-            if store {
-                ui.label(RichText::new(t!("Versão instalada: {}", crate::update::CURRENT)).size(12.5).color(p.text2));
-                ui.add(egui::Label::new(RichText::new(t!("Instalado pela Microsoft Store: as atualizações chegam por ela.")).size(11.5).color(p.muted)).wrap());
-            }
-            if !store {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(t!("Versão instalada: {}", crate::update::CURRENT)).size(12.5).color(p.text2));
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui.add_enabled(!self.updater.busy(), egui::Button::new(t!("Verificar agora"))).clicked() {
-                        self.updater.check_now();
-                    }
-                });
-            });
-            {
-                use crate::update::State;
-                match &self.updater.state {
-                    State::Idle => {}
-                    State::Checking => {
-                        ui.horizontal(|ui| {
-                            ui.spinner();
-                            ui.label(RichText::new(t!("Verificando…")).size(12.0).color(p.text2));
-                        });
-                    }
-                    State::UpToDate => {
-                        ui.label(RichText::new(t!("Você está na versão mais recente.")).size(12.0).color(p.success));
-                    }
-                    State::Available { manifest, asset } => {
-                        let v = manifest.version.clone();
-                        let has = asset.is_some();
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new(t!("Versão {} disponível.", v)).size(12.0).color(p.accent_text));
-                            if has {
-                                if ui.small_button(t!("Baixar e instalar")).clicked() {
-                                    update_go = true;
-                                }
-                            } else if ui.small_button(t!("Abrir página de download")).clicked() {
-                                open_url(crate::update::RELEASES);
-                            }
-                        });
-                    }
-                    State::Downloading { version, done, total } => {
-                        let f = done.load(std::sync::atomic::Ordering::Relaxed) as f32 / (*total).max(1) as f32;
-                        ui.label(RichText::new(t!("Baixando a versão {}…", version)).size(12.0).color(p.text2));
-                        ui.add(egui::ProgressBar::new(f).desired_height(5.0));
-                    }
-                    State::Ready { version, .. } => {
-                        let v = version.clone();
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new(t!("Versão {} pronta para instalar.", v)).size(12.0).color(p.success));
-                            if ui.small_button(t!("Reiniciar e atualizar")).clicked() {
-                                update_restart = true;
-                            }
-                        });
-                    }
-                    State::Failed(e) => {
-                        ui.add(egui::Label::new(RichText::new(t!("Não foi possível atualizar: {}", e)).size(12.0).color(p.danger)).wrap());
-                    }
-                }
-            }
-            ui.checkbox(&mut self.settings.auto_update, t!("Atualizar automaticamente")).on_hover_text(t!("Baixa sozinho e instala quando não há sessão em andamento. O Elo reabre em seguida."));
-            if let crate::update::Install::Manual(why) = &self.updater.install {
-                ui.add(egui::Label::new(RichText::new(t!("Este Elo não se atualiza sozinho: {}.", why)).size(11.5).color(p.muted)).wrap());
-            }
-            }
-            ui.add_space(8.0);
-            ui.separator();
-            if client {
-                ui.label(RichText::new(t!("Empresa")).font(theme::semibold(13.0)).color(p.text));
-                let name = self.settings.company.as_ref().map(|c| c.name.clone()).unwrap_or_else(|| t!("nenhuma ainda").into());
-                ui.label(RichText::new(t!("Este computador é atendido como {}. Só os técnicos da empresa conseguem pedir acesso, e você sempre aceita na tela.", name)).size(12.0).color(p.text2));
-                egui::CollapsingHeader::new(RichText::new(t!("Usar outro código de convite")).size(12.0).color(p.text2)).id_salt("outro-convite").show(ui, |ui| {
-                    ui.add(egui::TextEdit::multiline(&mut self.invite_input).desired_rows(2).font(theme::mono(11.5)).hint_text("ELO2-…").desired_width(f32::INFINITY));
-                    let decoded = elo_proto::ctrl::Invite::decode(&self.invite_input);
-                    if let Some(i) = &decoded {
-                        crate::empresa::invite_summary(ui, &p, i);
-                    }
-                    if ui.add_enabled(decoded.is_some(), egui::Button::new(t!("Usar este código"))).clicked() {
-                        let text = std::mem::take(&mut self.invite_input);
-                        if let Err(e) = self.join_invite(&text) {
-                            self.error(e);
-                        }
-                    }
-                });
-            } else {
-            self.tech_section(ui, &p);
-            ui.add_space(8.0);
-            ui.separator();
-            ui.label(RichText::new(t!("Servidor")).font(theme::semibold(13.0)).color(p.text));
-            ui.checkbox(&mut self.settings.local_server.enabled, t!("Rodar o servidor neste computador"));
-            if self.settings.local_server.enabled {
-                let probing = self.probe.is_some();
-                let probe_result = self.probe_result.clone();
-                let local_running = self.local.server.is_some();
-                let ls = &mut self.settings.local_server;
-                ui.horizontal(|ui| {
-                    theme::field_label(ui, t!("Porta"));
-                    ui.add(egui::DragValue::new(&mut ls.port).range(1024..=65535).speed(0.0));
+        // Hub de configurações: seções na lateral, o conteúdo da escolhida à direita.
+        let client = self.client_mode();
+        let body_h = (ctx.content_rect().height() - 190.0).clamp(260.0, 560.0);
+        let sections: Vec<(SettingsSection, Icon, &str, &str)> = [
+            Some((SettingsSection::General, Icon::Gear, t!("Geral"), t!("Idioma, nome deste computador e como o Elo abre."))),
+            Some((SettingsSection::Access, Icon::Lock, t!("Acesso"), t!("O que quem acessa pode fazer e onde ficam os arquivos recebidos."))),
+            (!client).then_some((SettingsSection::Tech, Icon::ShieldCheck, t!("Conta de técnico"), t!("Para atender empresas: computadores, pedidos de ajuda e convites."))),
+            client.then_some((SettingsSection::Company, Icon::Shield, t!("Empresa"), t!("Quem dá suporte a este computador."))),
+            (!client).then_some((SettingsSection::Server, Icon::Globe, t!("Servidor"), t!("Por onde os computadores se encontram."))),
+            Some((SettingsSection::Updates, Icon::Download, t!("Atualizações"), t!("Versão instalada e novas versões."))),
+            Some((SettingsSection::About, Icon::Info, t!("Sobre"), t!("Licença, código-fonte e versão."))),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        let sec_id = egui::Id::unique("config-secao");
+        let mut sec: SettingsSection = ctx.data(|d| d.get_temp(sec_id)).unwrap_or(SettingsSection::General);
+        if !sections.iter().any(|(s, ..)| *s == sec) {
+            sec = SettingsSection::General;
+        }
+        egui::Modal::new(egui::Id::unique("settings")).frame(egui::Frame::new().fill(p.raised).stroke(Stroke::new(1.0, p.border)).corner_radius(CornerRadius::same(14)).inner_margin(Margin::same(0))).show(ctx, |ui| {
+            ui.set_width(780.0);
+            ui.spacing_mut().item_spacing.y = 6.0;
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                // Lateral: as seções.
+                egui::Frame::new().fill(p.sunken).corner_radius(CornerRadius { nw: 14, sw: 0, ne: 0, se: 0 }).inner_margin(Margin { left: 12, right: 12, top: 20, bottom: 12 }).show(ui, |ui| ui.vertical(|ui| {
+                    ui.set_width(196.0);
+                    ui.set_min_height(body_h + 64.0);
+                    ui.label(RichText::new(t!("Configurações")).font(theme::semibold(17.0)).color(p.text));
                     ui.add_space(12.0);
-                    theme::field_label(ui, t!("Histórico"));
-                    ui.add(egui::DragValue::new(&mut ls.retention_days).range(0..=3650).suffix(t!(" dias")).speed(1.0)).on_hover_text(t!("Por quantos dias o servidor guarda o histórico de sessões (quem acessou quem, quando e quanto). 0 = para sempre. Esses dados são pessoais (LGPD)."));
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui.add_enabled(local_running, egui::Button::new(t!("Painel do servidor"))).on_hover_text(t!("Quem está online, sessões em andamento e histórico")).clicked() {
-                            open_panel = true;
-                        }
-                    });
-                });
-                ui.checkbox(&mut ls.lan, t!("Aceitar conexões diretas da rede")).on_hover_text(t!("Desligado, só aceita conexões deste computador (ex.: cloudflared instalado aqui), sem deixar a porta aberta na rede. Com o cloudflared no Docker, deixe ligado."));
-                theme::field_label(ui, t!("Endereço público (opcional)"));
-                ui.horizontal(|ui| {
-                    let w = ui.available_width() - 70.0;
-                    ui.add(egui::TextEdit::singleline(&mut ls.public).font(theme::mono(12.0)).hint_text("wss://elo.seudominio.com (Cloudflare Tunnel)").desired_width(w));
-                    let can = ls.public_ws().is_some() && !probing;
-                    if ui.add_enabled(can, egui::Button::new(if probing { t!("Testando…") } else { t!("Testar") })).on_hover_text(t!("Conecta pelo endereço público e confere se ele chega a este servidor.")).clicked() {
-                        test = true;
-                    }
-                });
-                if !ls.public.trim().is_empty() && ls.public_ws().is_none() {
-                    ui.label(RichText::new(t!("Comece com wss:// (o túnel do Cloudflare fala WebSocket).")).size(11.5).color(p.danger));
-                }
-                if let Some((ok, msg)) = &probe_result {
-                    ui.horizontal(|ui| {
-                        icons::icon(ui, if *ok { Icon::Check } else { Icon::Alert }, 13.0, if *ok { p.success } else { p.danger });
-                        ui.add(egui::Label::new(RichText::new(msg).size(11.5).color(if *ok { p.success } else { p.danger })).wrap());
-                    });
-                }
-                cloudflare_help(ui, &p, ls.port);
-                if ls.same_bind(&self.local.started) {
-                    if let Some(e) = &self.local.error {
-                        ui.label(RichText::new(t!("Não foi possível iniciar: {}", e)).size(11.5).color(p.danger));
-                    }
-                    ui.label(RichText::new(t!("Nos outros computadores, desligue \"Rodar o servidor\" e use:")).size(11.5).color(p.muted));
-                    let mut rows: Vec<(&str, String)> = Vec::new();
-                    if let Some(w) = ls.public_ws() {
-                        rows.push((t!("pela internet (sem impressão digital)"), w.to_string()));
-                    }
-                    if ls.lan {
-                        rows.push((t!("na rede local (TLS ligado)"), self.local.lan_address()));
-                        if !self.local.fingerprint.is_empty() {
-                            rows.push((t!("impressão digital (só na rede local)"), self.local.fingerprint.clone()));
+                    for (s, icon, label, _) in &sections {
+                        if settings_nav(ui, &p, *icon, label, *s == sec).clicked() {
+                            sec = *s;
                         }
                     }
-                    if rows.is_empty() {
-                        ui.label(RichText::new(t!("Só este computador consegue conectar. Preencha o endereço público do túnel ou ligue as conexões da rede.")).size(11.5).color(p.warning));
-                    }
-                    for (what, v) in rows {
-                        ui.label(RichText::new(what).size(11.0).color(p.muted));
-                        ui.horizontal(|ui| {
-                            ui.add(egui::Label::new(RichText::new(&v).font(theme::mono(11.0)).color(p.text2)).wrap());
-                            if ui.small_button(t!("Copiar")).clicked() {
-                                copy(ui, &v);
+                }));
+                ui.painter().vline(ui.cursor().left(), ui.min_rect().y_range(), Stroke::new(1.0, p.border));
+                // Conteúdo da seção escolhida.
+                egui::Frame::new().inner_margin(Margin { left: 24, right: 22, top: 20, bottom: 8 }).show(ui, |ui| ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    ui.set_width(540.0);
+                    let (_, _, title, about) = sections.iter().find(|(s, ..)| *s == sec).copied().unwrap_or(sections[0]);
+                    let title = if sec == SettingsSection::Access { t!("Acesso a este computador") } else { title };
+                    ui.label(RichText::new(title).font(theme::semibold(17.0)).color(p.text));
+                    ui.label(RichText::new(about).size(12.0).color(p.muted));
+                    ui.add_space(10.0);
+                    egui::ScrollArea::vertical().id_salt(("config", sec as u8)).min_scrolled_height(body_h).max_height(body_h).auto_shrink([false, false]).show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = 6.0;
+                        match sec {
+                            SettingsSection::General => {
+                                settings_group(ui, &p, |ui| {
+                                    theme::field_label(ui, t!("Idioma"));
+                                    let langs = [("auto", t!("Automático (o do sistema)")), ("pt", "Português"), ("en", "English")];
+                                    let current = langs.iter().find(|(k, _)| *k == self.settings.language).map(|(_, n)| *n).unwrap_or(langs[0].1);
+                                    let mut lang = self.settings.language.clone();
+                                    egui::ComboBox::from_id_salt("idioma").selected_text(current).width(ui.available_width()).show_ui(ui, |ui| {
+                                        for (k, n) in langs {
+                                            ui.selectable_value(&mut lang, k.to_string(), n);
+                                        }
+                                    });
+                                    if lang != self.settings.language {
+                                        // Vale na hora (e fica salvo mesmo se cancelar o resto).
+                                        self.settings.language = lang;
+                                        crate::i18n::set(&self.settings.language);
+                                        let mut disk = crate::settings::Settings::load();
+                                        disk.language = self.settings.language.clone();
+                                        disk.save();
+                                    }
+                                    ui.add_space(4.0);
+                                    theme::field_label(ui, t!("Nome deste computador"));
+                                    ui.add(egui::TextEdit::singleline(&mut self.settings.device_name).desired_width(f32::INFINITY));
+                                });
+                                settings_group(ui, &p, |ui| {
+                                    ui.checkbox(&mut self.autostart, t!("Iniciar o Elo junto com o computador")).on_hover_text(t!("Abre na bandeja ao entrar no sistema, para continuar acessível depois de reiniciar."));
+                                    if crate::autologin::conf_path().is_some() && !self.client_mode() {
+                                        ui.add_enabled_ui(self.autologin_job.is_none(), |ui| {
+                                            ui.checkbox(&mut self.autologin, t!("Entrar sozinho se a sessão cair (login automático)")).on_hover_text(t!(
+                                                "Se a sessão cair ou o computador reiniciar, ele entra sozinho no seu usuário 10 s depois da tela de login, e o Elo volta a aceitar conexões sem ninguém aqui. Quem estiver na frente do computador também entra sem senha. Pede a senha de administrador e vale a partir do próximo reinício."
+                                            ));
+                                        });
+                                    }
+                                    ui.add_enabled_ui(self.tray.is_some(), |ui| {
+                                        ui.checkbox(&mut self.settings.close_to_tray, t!("Ao fechar a janela, continuar rodando na bandeja"))
+                                            .on_hover_text(t!("O Elo fica perto do relógio e continua aceitando conexões. Para sair, use \"Sair do Elo\" no menu do ícone."))
+                                            .on_disabled_hover_text(t!("A bandeja do sistema não está disponível (no GNOME, precisa da extensão AppIndicator)."));
+                                    });
+                                });
+                                settings_group(ui, &p, |ui| {
+                                    theme::field_label(ui, t!("Barra durante o acesso"));
+                                    ui.horizontal(|ui| {
+                                        ui.radio_value(&mut self.settings.bar_right, false, t!("No alto"));
+                                        ui.radio_value(&mut self.settings.bar_right, true, t!("Na lateral direita"));
+                                    });
+                                });
                             }
-                        });
-                    }
-                } else {
-                    ui.label(RichText::new(t!("O servidor reinicia ao salvar (sessões em andamento caem).")).size(11.5).color(p.muted));
-                }
-            } else {
-                theme::field_label(ui, t!("Endereço"));
-                ui.add(egui::TextEdit::singleline(&mut self.settings.server.address).font(theme::mono(12.0)).hint_text(t!("host:porta ou wss://dominio (Cloudflare Tunnel)")).desired_width(f32::INFINITY));
-                let ws = self.settings.server.address.trim().starts_with("wss://") || self.settings.server.address.trim().starts_with("ws://");
-                if ws {
-                    ui.label(RichText::new(t!("WebSocket: o TLS é o do endereço (wss://). Deixe a impressão digital vazia para Cloudflare.")).size(11.5).color(p.muted));
-                } else {
-                    ui.checkbox(&mut self.settings.server.tls, t!("TLS (recomendado)"));
-                }
-                theme::field_label(ui, t!("Impressão digital do certificado (servidor próprio autoassinado)"));
-                ui.add(egui::TextEdit::singleline(&mut self.settings.server.pin).font(theme::mono(11.0)).hint_text(t!("vazio = certificado público (Let's Encrypt, Cloudflare etc.)")).desired_width(f32::INFINITY));
-                theme::field_label(ui, t!("Código de acesso (servidor fechado de uma organização)"));
-                ui.add(egui::TextEdit::singleline(&mut self.settings.access).font(theme::mono(12.0)).hint_text(t!("vazio = servidor aberto")).desired_width(f32::INFINITY)).on_hover_text(t!("O administrador da organização passa este código. Sem ele, um servidor fechado não aceita este computador."));
-            }
-            }
-            ui.add_space(6.0);
-            ui.label(RichText::new(t!("O servidor registra só metadados (IDs, nomes dos computadores, horários e volume). Telas, teclas, arquivos e chat são cifrados ponta a ponta com uma chave que só os dois computadores têm.")).size(11.5).color(p.muted));
-            ui.add_space(8.0);
-            ui.separator();
-            ui.label(RichText::new(t!("Sobre")).font(theme::semibold(13.0)).color(p.text));
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                let tex = stringari_symbol(ui.ctx());
-                ui.add(egui::Image::new(&tex).fit_to_exact_size(Vec2::splat(30.0)));
-                ui.vertical(|ui| {
-                    ui.label(RichText::new(format!("{} by Stringari", crate::variant::app_name())).font(theme::semibold(12.5)).color(p.text));
-                    ui.label(RichText::new("Stringari Consultoria & Tech").size(11.5).color(p.muted));
-                });
-            });
-            ui.add_space(4.0);
-            ui.add(egui::Label::new(RichText::new(t!("O Elo é software livre (licença AGPL 3.0) e vem sem nenhuma garantia. O código está no GitHub: sugestões, problemas e colaborações são bem-vindos.")).size(12.0).color(p.text2)).wrap());
-            if ui.link(RichText::new("github.com/Stringari-Consultoria/elo").font(theme::mono(11.5))).on_hover_text(REPO).clicked() {
-                open_url(REPO);
-            }
-            // De onde veio este executável e o código do servidor em uso.
-            {
-                use elo_proto::build as b;
-                let mut v = crate::update::CURRENT.to_string();
-                if !b::COMMIT.is_empty() {
-                    v.push_str(&format!(" · {} {}", b::COMMIT, b::COMMIT_DATE));
-                }
-                v.push_str(&format!(" · {}", if b::OFFICIAL { t!("build oficial") } else { t!("build não oficial") }));
-                ui.label(RichText::new(v).font(theme::mono(11.0)).color(p.muted)).on_hover_text(t!("Builds oficiais saem do GitHub da Stringari e se atualizam pelo manifesto assinado."));
-                let server = self.features.iter().find_map(|f| f.strip_prefix(elo_proto::ctrl::FEATURE_VERSION));
-                let source = self.features.iter().find_map(|f| f.strip_prefix(elo_proto::ctrl::FEATURE_SOURCE)).map(str::to_string);
-                if let Some(server) = server {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(RichText::new(t!("Servidor: {}", server)).font(theme::mono(11.0)).color(p.muted));
-                        if let Some(src) = source
-                            && ui.link(RichText::new(t!("código-fonte")).size(11.0)).on_hover_text(&src).clicked()
-                        {
-                            open_url(&src);
+                            SettingsSection::Access => {
+                                if !client {
+                                    settings_group(ui, &p, |ui| {
+                                        theme::field_label(ui, t!("Senha fixa (acesso não assistido)"));
+                                        ui.add(egui::TextEdit::singleline(&mut self.new_permanent).password(true).hint_text(if self.settings.permanent().is_none() { t!("mínimo de 8 caracteres") } else { t!("•••••••• (digite para trocar)") }).desired_width(f32::INFINITY));
+                                        if !self.new_permanent.is_empty() && self.new_permanent.len() < 8 {
+                                            ui.label(RichText::new(t!("Use pelo menos 8 caracteres.")).size(11.5).color(p.danger));
+                                        }
+                                    });
+                                }
+                                settings_group(ui, &p, |ui| {
+                                    ui.label(RichText::new(t!("Permissões padrão para quem acessa")).size(12.0).color(p.muted));
+                                    ui.checkbox(&mut self.settings.default_permissions.control, t!("Controlar mouse e teclado"));
+                                    ui.checkbox(&mut self.settings.default_permissions.clipboard, t!("Área de transferência"));
+                                    ui.checkbox(&mut self.settings.default_permissions.files, t!("Transferir arquivos"));
+                                });
+                                settings_group(ui, &p, |ui| {
+                                    theme::field_label(ui, t!("Arquivos recebidos em"));
+                                    ui.horizontal(|ui| {
+                                        ui.label(RichText::new(self.settings.downloads.display().to_string()).font(theme::mono(11.5)).color(p.text2));
+                                        if ui.small_button(t!("Escolher…")).clicked()
+                                            && let Some(d) = rfd::FileDialog::new().pick_folder()
+                                        {
+                                            self.settings.downloads = d;
+                                        }
+                                    });
+                                });
+                            }
+                            SettingsSection::Tech => {
+                                settings_group(ui, &p, |ui| self.tech_section(ui, &p));
+                            }
+                            SettingsSection::Company => {
+                                settings_group(ui, &p, |ui| {
+                                    let name = self.settings.company.as_ref().map(|c| c.name.clone()).unwrap_or_else(|| t!("nenhuma ainda").into());
+                                    ui.label(RichText::new(t!("Este computador é atendido como {}. Só os técnicos da empresa conseguem acessar, com o seu aceite na tela ou pelo código de suporte.", name)).size(12.0).color(p.text2));
+                                    egui::CollapsingHeader::new(RichText::new(t!("Usar outro código de convite")).size(12.0).color(p.text2)).id_salt("outro-convite").show(ui, |ui| {
+                                        ui.add(egui::TextEdit::multiline(&mut self.invite_input).desired_rows(2).font(theme::mono(11.5)).hint_text("ELO2-…").desired_width(f32::INFINITY));
+                                        let decoded = elo_proto::ctrl::Invite::decode(&self.invite_input);
+                                        if let Some(i) = &decoded {
+                                            crate::empresa::invite_summary(ui, &p, i);
+                                        }
+                                        if ui.add_enabled(decoded.is_some(), egui::Button::new(t!("Usar este código"))).clicked() {
+                                            let text = std::mem::take(&mut self.invite_input);
+                                            if let Err(e) = self.join_invite(&text) {
+                                                self.error(e);
+                                            }
+                                        }
+                                    });
+                                });
+                            }
+                            SettingsSection::Server => {
+                                settings_group(ui, &p, |ui| {
+                                    ui.checkbox(&mut self.settings.local_server.enabled, t!("Rodar o servidor neste computador"));
+                                    if self.settings.local_server.enabled {
+                                        let probing = self.probe.is_some();
+                                        let probe_result = self.probe_result.clone();
+                                        let local_running = self.local.server.is_some();
+                                        let ls = &mut self.settings.local_server;
+                                        ui.horizontal(|ui| {
+                                            theme::field_label(ui, t!("Porta"));
+                                            ui.add(egui::DragValue::new(&mut ls.port).range(1024..=65535).speed(0.0));
+                                            ui.add_space(12.0);
+                                            theme::field_label(ui, t!("Histórico"));
+                                            ui.add(egui::DragValue::new(&mut ls.retention_days).range(0..=3650).suffix(t!(" dias")).speed(1.0)).on_hover_text(t!("Por quantos dias o servidor guarda o histórico de sessões (quem acessou quem, quando e quanto). 0 = para sempre. Esses dados são pessoais (LGPD)."));
+                                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                                if ui.add_enabled(local_running, egui::Button::new(t!("Painel do servidor"))).on_hover_text(t!("Quem está online, sessões em andamento e histórico")).clicked() {
+                                                    open_panel = true;
+                                                }
+                                            });
+                                        });
+                                        ui.checkbox(&mut ls.lan, t!("Aceitar conexões diretas da rede")).on_hover_text(t!("Desligado, só aceita conexões deste computador (ex.: cloudflared instalado aqui), sem deixar a porta aberta na rede. Com o cloudflared no Docker, deixe ligado."));
+                                        theme::field_label(ui, t!("Endereço público (opcional)"));
+                                        ui.horizontal(|ui| {
+                                            let w = ui.available_width() - 70.0;
+                                            ui.add(egui::TextEdit::singleline(&mut ls.public).font(theme::mono(12.0)).hint_text("wss://elo.seudominio.com (Cloudflare Tunnel)").desired_width(w));
+                                            let can = ls.public_ws().is_some() && !probing;
+                                            if ui.add_enabled(can, egui::Button::new(if probing { t!("Testando…") } else { t!("Testar") })).on_hover_text(t!("Conecta pelo endereço público e confere se ele chega a este servidor.")).clicked() {
+                                                test = true;
+                                            }
+                                        });
+                                        if !ls.public.trim().is_empty() && ls.public_ws().is_none() {
+                                            ui.label(RichText::new(t!("Comece com wss:// (o túnel do Cloudflare fala WebSocket).")).size(11.5).color(p.danger));
+                                        }
+                                        if let Some((ok, msg)) = &probe_result {
+                                            ui.horizontal(|ui| {
+                                                icons::icon(ui, if *ok { Icon::Check } else { Icon::Alert }, 13.0, if *ok { p.success } else { p.danger });
+                                                ui.add(egui::Label::new(RichText::new(msg).size(11.5).color(if *ok { p.success } else { p.danger })).wrap());
+                                            });
+                                        }
+                                        cloudflare_help(ui, &p, ls.port);
+                                        if ls.same_bind(&self.local.started) {
+                                            if let Some(e) = &self.local.error {
+                                                ui.label(RichText::new(t!("Não foi possível iniciar: {}", e)).size(11.5).color(p.danger));
+                                            }
+                                            ui.label(RichText::new(t!("Nos outros computadores, desligue \"Rodar o servidor\" e use:")).size(11.5).color(p.muted));
+                                            let mut rows: Vec<(&str, String)> = Vec::new();
+                                            if let Some(w) = ls.public_ws() {
+                                                rows.push((t!("pela internet (sem impressão digital)"), w.to_string()));
+                                            }
+                                            if ls.lan {
+                                                rows.push((t!("na rede local (TLS ligado)"), self.local.lan_address()));
+                                                if !self.local.fingerprint.is_empty() {
+                                                    rows.push((t!("impressão digital (só na rede local)"), self.local.fingerprint.clone()));
+                                                }
+                                            }
+                                            if rows.is_empty() {
+                                                ui.label(RichText::new(t!("Só este computador consegue conectar. Preencha o endereço público do túnel ou ligue as conexões da rede.")).size(11.5).color(p.warning));
+                                            }
+                                            for (what, v) in rows {
+                                                ui.label(RichText::new(what).size(11.0).color(p.muted));
+                                                ui.horizontal(|ui| {
+                                                    ui.add(egui::Label::new(RichText::new(&v).font(theme::mono(11.0)).color(p.text2)).wrap());
+                                                    if ui.small_button(t!("Copiar")).clicked() {
+                                                        copy(ui, &v);
+                                                    }
+                                                });
+                                            }
+                                        } else {
+                                            ui.label(RichText::new(t!("O servidor reinicia ao salvar (sessões em andamento caem).")).size(11.5).color(p.muted));
+                                        }
+                                    } else {
+                                        theme::field_label(ui, t!("Endereço"));
+                                        ui.add(egui::TextEdit::singleline(&mut self.settings.server.address).font(theme::mono(12.0)).hint_text(t!("host:porta ou wss://dominio (Cloudflare Tunnel)")).desired_width(f32::INFINITY));
+                                        let ws = self.settings.server.address.trim().starts_with("wss://") || self.settings.server.address.trim().starts_with("ws://");
+                                        if ws {
+                                            ui.label(RichText::new(t!("WebSocket: o TLS é o do endereço (wss://). Deixe a impressão digital vazia para Cloudflare.")).size(11.5).color(p.muted));
+                                        } else {
+                                            ui.checkbox(&mut self.settings.server.tls, t!("TLS (recomendado)"));
+                                        }
+                                        theme::field_label(ui, t!("Impressão digital do certificado (servidor próprio autoassinado)"));
+                                        ui.add(egui::TextEdit::singleline(&mut self.settings.server.pin).font(theme::mono(11.0)).hint_text(t!("vazio = certificado público (Let's Encrypt, Cloudflare etc.)")).desired_width(f32::INFINITY));
+                                        theme::field_label(ui, t!("Código de acesso (servidor fechado de uma organização)"));
+                                        ui.add(egui::TextEdit::singleline(&mut self.settings.access).font(theme::mono(12.0)).hint_text(t!("vazio = servidor aberto")).desired_width(f32::INFINITY)).on_hover_text(t!("O administrador da organização passa este código. Sem ele, um servidor fechado não aceita este computador."));
+                                    }
+                                });
+                                ui.add(egui::Label::new(RichText::new(t!("O servidor registra só metadados (IDs, nomes dos computadores, horários e volume). Telas, teclas, arquivos e chat são cifrados ponta a ponta com uma chave que só os dois computadores têm.")).size(11.5).color(p.muted)).wrap());
+                            }
+                            SettingsSection::Updates => {
+                                settings_group(ui, &p, |ui| {
+                                    let store = self.updater.install == crate::update::Install::Store;
+                                    if store {
+                                        ui.label(RichText::new(t!("Versão instalada: {}", crate::update::CURRENT)).size(12.5).color(p.text2));
+                                        ui.add(egui::Label::new(RichText::new(t!("Instalado pela Microsoft Store: as atualizações chegam por ela.")).size(11.5).color(p.muted)).wrap());
+                                    }
+                                    if !store {
+                                    ui.horizontal(|ui| {
+                                        ui.label(RichText::new(t!("Versão instalada: {}", crate::update::CURRENT)).size(12.5).color(p.text2));
+                                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                            if ui.add_enabled(!self.updater.busy(), egui::Button::new(t!("Verificar agora"))).clicked() {
+                                                self.updater.check_now();
+                                            }
+                                        });
+                                    });
+                                    {
+                                        use crate::update::State;
+                                        match &self.updater.state {
+                                            State::Idle => {}
+                                            State::Checking => {
+                                                ui.horizontal(|ui| {
+                                                    ui.spinner();
+                                                    ui.label(RichText::new(t!("Verificando…")).size(12.0).color(p.text2));
+                                                });
+                                            }
+                                            State::UpToDate => {
+                                                ui.label(RichText::new(t!("Você está na versão mais recente.")).size(12.0).color(p.success));
+                                            }
+                                            State::Available { manifest, asset } => {
+                                                let v = manifest.version.clone();
+                                                let has = asset.is_some();
+                                                ui.horizontal(|ui| {
+                                                    ui.label(RichText::new(t!("Versão {} disponível.", v)).size(12.0).color(p.accent_text));
+                                                    if has {
+                                                        if ui.small_button(t!("Baixar e instalar")).clicked() {
+                                                            update_go = true;
+                                                        }
+                                                    } else if ui.small_button(t!("Abrir página de download")).clicked() {
+                                                        open_url(crate::update::RELEASES);
+                                                    }
+                                                });
+                                            }
+                                            State::Downloading { version, done, total } => {
+                                                let f = done.load(std::sync::atomic::Ordering::Relaxed) as f32 / (*total).max(1) as f32;
+                                                ui.label(RichText::new(t!("Baixando a versão {}…", version)).size(12.0).color(p.text2));
+                                                ui.add(egui::ProgressBar::new(f).desired_height(5.0));
+                                            }
+                                            State::Ready { version, .. } => {
+                                                let v = version.clone();
+                                                ui.horizontal(|ui| {
+                                                    ui.label(RichText::new(t!("Versão {} pronta para instalar.", v)).size(12.0).color(p.success));
+                                                    if ui.small_button(t!("Reiniciar e atualizar")).clicked() {
+                                                        update_restart = true;
+                                                    }
+                                                });
+                                            }
+                                            State::Failed(e) => {
+                                                ui.add(egui::Label::new(RichText::new(t!("Não foi possível atualizar: {}", e)).size(12.0).color(p.danger)).wrap());
+                                            }
+                                        }
+                                    }
+                                    ui.checkbox(&mut self.settings.auto_update, t!("Atualizar automaticamente")).on_hover_text(t!("Baixa sozinho e instala quando não há sessão em andamento. O Elo reabre em seguida."));
+                                    if let crate::update::Install::Manual(why) = &self.updater.install {
+                                        ui.add(egui::Label::new(RichText::new(t!("Este Elo não se atualiza sozinho: {}.", why)).size(11.5).color(p.muted)).wrap());
+                                    }
+                                    }
+                                });
+                            }
+                            SettingsSection::About => {
+                                settings_group(ui, &p, |ui| {
+                                    ui.horizontal(|ui| {
+                                        let tex = stringari_symbol(ui.ctx());
+                                        ui.add(egui::Image::new(&tex).fit_to_exact_size(Vec2::splat(30.0)));
+                                        ui.vertical(|ui| {
+                                            ui.label(RichText::new(format!("{} by Stringari", crate::variant::app_name())).font(theme::semibold(12.5)).color(p.text));
+                                            ui.label(RichText::new("Stringari Consultoria & Tech").size(11.5).color(p.muted));
+                                        });
+                                    });
+                                    ui.add_space(4.0);
+                                    ui.add(egui::Label::new(RichText::new(t!("O Elo é software livre (licença AGPL 3.0) e vem sem nenhuma garantia. O código está no GitHub: sugestões, problemas e colaborações são bem-vindos.")).size(12.0).color(p.text2)).wrap());
+                                    if ui.link(RichText::new("github.com/Stringari-Consultoria/elo").font(theme::mono(11.5))).on_hover_text(REPO).clicked() {
+                                        open_url(REPO);
+                                    }
+                                    // De onde veio este executável e o código do servidor em uso.
+                                    {
+                                        use elo_proto::build as b;
+                                        let mut v = crate::update::CURRENT.to_string();
+                                        if !b::COMMIT.is_empty() {
+                                            v.push_str(&format!(" · {} {}", b::COMMIT, b::COMMIT_DATE));
+                                        }
+                                        v.push_str(&format!(" · {}", if b::OFFICIAL { t!("build oficial") } else { t!("build não oficial") }));
+                                        ui.label(RichText::new(v).font(theme::mono(11.0)).color(p.muted)).on_hover_text(t!("Builds oficiais saem do GitHub da Stringari e se atualizam pelo manifesto assinado."));
+                                        let server = self.features.iter().find_map(|f| f.strip_prefix(elo_proto::ctrl::FEATURE_VERSION));
+                                        let source = self.features.iter().find_map(|f| f.strip_prefix(elo_proto::ctrl::FEATURE_SOURCE)).map(str::to_string);
+                                        if let Some(server) = server {
+                                            ui.horizontal_wrapped(|ui| {
+                                                ui.label(RichText::new(t!("Servidor: {}", server)).font(theme::mono(11.0)).color(p.muted));
+                                                if let Some(src) = source
+                                                    && ui.link(RichText::new(t!("código-fonte")).size(11.0)).on_hover_text(&src).clicked()
+                                                {
+                                                    open_url(&src);
+                                                }
+                                            });
+                                        }
+                                    }
+                                });
+                            }
                         }
                     });
-                }
-            }
+                }));
             });
-            ui.add_space(12.0);
+            // Rodapé: vale para todas as seções.
+            ui.painter().hline(ui.min_rect().x_range(), ui.cursor().top(), Stroke::new(1.0, p.border));
+            egui::Frame::new().inner_margin(Margin { left: 20, right: 20, top: 12, bottom: 14 }).show(ui, |ui| {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if theme::primary(ui, None, t!("Salvar"), None).clicked() {
                     save = true;
@@ -1660,7 +1727,9 @@ impl EloApp {
                     }
                 });
             });
+            });
         });
+        ctx.data_mut(|d| d.insert_temp(sec_id, sec));
         if test {
             self.test_public();
         }
@@ -2447,6 +2516,46 @@ fn ease_to(ctx: &egui::Context, id: egui::Id, target: f32, dur: f64) -> f32 {
 }
 
 /// Moldura de vidro escuro: barra e menu.
+/// Seções do hub de configurações.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum SettingsSection {
+    General,
+    Access,
+    Tech,
+    Company,
+    Server,
+    Updates,
+    About,
+}
+
+/// Item da lateral das configurações.
+fn settings_nav(ui: &mut egui::Ui, p: &Palette, icon: Icon, label: &str, selected: bool) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 34.0), Sense::click());
+    let hover = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.12);
+    let fill = if selected { p.selected } else { theme::alpha(p.hover, hover) };
+    ui.painter().rect_filled(rect, CornerRadius::same(8), fill);
+    let color = if selected { p.text } else { p.text2 };
+    icons::paint(ui.painter(), egui::Rect::from_center_size(egui::pos2(rect.left() + 18.0, rect.center().y), Vec2::splat(16.0)), icon, if selected { p.accent } else { p.muted });
+    ui.painter().text(egui::pos2(rect.left() + 36.0, rect.center().y), Align2::LEFT_CENTER, label, if selected { theme::semibold(13.0) } else { egui::FontId::proportional(13.0) }, color);
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// Grupo de opções dentro de uma seção das configurações.
+fn settings_group<R>(ui: &mut egui::Ui, p: &Palette, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let r = egui::Frame::new()
+        .fill(p.surface)
+        .stroke(Stroke::new(1.0, p.border))
+        .corner_radius(CornerRadius::same(10))
+        .inner_margin(Margin::same(14))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            add(ui)
+        })
+        .inner;
+    ui.add_space(6.0);
+    r
+}
+
 fn glass_frame(radius: u8, margin: Margin) -> egui::Frame {
     egui::Frame::new()
         .fill(Color32::from_rgba_unmultiplied(30, 33, 41, 232))
