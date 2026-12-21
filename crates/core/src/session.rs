@@ -498,8 +498,64 @@ fn protected_system_file(_: &std::fs::DirEntry) -> bool {
     false
 }
 
-fn list_dir(path: &str) -> Msg {
-    const MAX: usize = 10_000;
+/// Pastas liberadas para arquivos, já sem atalhos e sem as que ficam dentro
+/// de outra da lista. Vazia = o computador todo.
+fn file_roots(roots: &[PathBuf]) -> Vec<PathBuf> {
+    let all: Vec<PathBuf> = roots.iter().filter_map(|r| std::fs::canonicalize(r).ok()).collect();
+    let mut v: Vec<PathBuf> = Vec::new();
+    for r in &all {
+        if !all.iter().any(|o| o != r && r.starts_with(o)) && !v.contains(r) {
+            v.push(r.clone());
+        }
+    }
+    v
+}
+
+/// O caminho real (atalhos seguidos) de `p`, se ele estiver dentro de uma
+/// das pastas liberadas; sem pastas na lista, qualquer caminho vale. Aparelho
+/// com pastas liberadas e nenhuma delas existindo não libera nada.
+fn confined(roots: &[PathBuf], p: &Path) -> Result<PathBuf, String> {
+    if roots.is_empty() {
+        return Ok(p.to_path_buf());
+    }
+    let ok = file_roots(roots);
+    let c = std::fs::canonicalize(p).map_err(|e| e.to_string())?;
+    if ok.iter().any(|r| c.starts_with(r)) {
+        Ok(c)
+    } else {
+        Err("fora das pastas liberadas para arquivos".into())
+    }
+}
+
+fn list_dir(path: &str, roots: &[PathBuf]) -> Msg {
+    if roots.is_empty() {
+        return list_any(path);
+    }
+    // Só dentro das pastas liberadas: começa na primeira e, com mais de uma,
+    // "unidades" lista as pastas.
+    let ok = file_roots(roots);
+    let path = path.trim();
+    if path == elo_proto::msg::DRIVES || (path.is_empty() && ok.len() != 1) {
+        let entries = ok.iter().map(|r| DirEntry { name: r.to_string_lossy().into_owned(), dir: true, size: 0, modified: 0 }).collect();
+        return Msg::DirListing { path: elo_proto::msg::DRIVES.into(), parent: None, entries, error: None };
+    }
+    let p = if path.is_empty() { ok[0].clone() } else { PathBuf::from(path) };
+    match confined(roots, &p) {
+        Ok(c) => {
+            let shown = c.to_string_lossy().into_owned();
+            let parent = if ok.contains(&c) {
+                (ok.len() > 1).then(|| elo_proto::msg::DRIVES.to_string())
+            } else {
+                c.parent().map(|x| x.to_string_lossy().into_owned())
+            };
+            read_listing(&c, shown, parent)
+        }
+        Err(e) => Msg::DirListing { path: path.to_string(), parent: None, entries: Vec::new(), error: Some(e) },
+    }
+}
+
+/// Lista qualquer pasta do computador (sem pastas liberadas).
+fn list_any(path: &str) -> Msg {
     if path.trim() == elo_proto::msg::DRIVES {
         let entries = drives().into_iter().map(|name| DirEntry { name, dir: true, size: 0, modified: 0 }).collect();
         return Msg::DirListing { path: elo_proto::msg::DRIVES.into(), parent: None, entries, error: None };
@@ -509,7 +565,12 @@ fn list_dir(path: &str) -> Msg {
     // No Windows, canonicalize devolve "\\?\C:\..."; mostra o caminho comum.
     let shown = p.to_string_lossy().trim_start_matches(r"\\?\").to_string();
     let parent = Path::new(&shown).parent().map(|x| x.to_string_lossy().into_owned());
-    let rd = match std::fs::read_dir(&p) {
+    read_listing(&p, shown, parent)
+}
+
+fn read_listing(p: &Path, shown: String, parent: Option<String>) -> Msg {
+    const MAX: usize = 10_000;
+    let rd = match std::fs::read_dir(p) {
         Ok(rd) => rd,
         Err(e) => return Msg::DirListing { path: shown, parent, entries: Vec::new(), error: Some(e.to_string()) },
     };
@@ -561,6 +622,11 @@ pub struct HostOptions {
     pub support_tech: String,
     /// Aparelho vinculado à empresa: qualquer técnico aprovado entra sem aceite.
     pub techs_direct: bool,
+    /// Pastas que quem acessa pode ver, baixar e onde pode gravar (com as
+    /// de dentro). Vazia = o computador todo. No Android fica só o
+    /// armazenamento compartilhado: a pasta do app guarda o convite e a
+    /// chave do aparelho.
+    pub file_roots: Vec<PathBuf>,
 }
 
 /// Motivo de fim para quem pediu acesso sem ser técnico aprovado.
@@ -904,7 +970,7 @@ fn host_run(cfg: &ServerCfg, session: u64, secret: [u8; 16], from_id: &str, from
                 Msg::FileOffer { id, name, size, dir } => {
                     if perms.files {
                         // Pasta escolhida no gerenciador (se existir); senão, a de recebidos.
-                        let target = dir.map(PathBuf::from).filter(|d| d.is_dir()).unwrap_or_else(|| opt.downloads.clone());
+                        let target = dir.map(PathBuf::from).filter(|d| d.is_dir()).and_then(|d| confined(&opt.file_roots, &d).ok()).unwrap_or_else(|| opt.downloads.clone());
                         match files.start_incoming(&target, id, &name, size) {
                             Ok(_) => ch.send(&Msg::FileAccept { id })?,
                             Err(_) => ch.send(&Msg::FileCancel { id })?,
@@ -1022,14 +1088,14 @@ fn host_run(cfg: &ServerCfg, session: u64, secret: [u8; 16], from_id: &str, from
                     }
                 }
                 Msg::ListDir { path } => {
-                    let reply = if perms.files { list_dir(&path) } else { Msg::DirListing { path, parent: None, entries: Vec::new(), error: Some("o outro lado não liberou a transferência de arquivos".into()) } };
+                    let reply = if perms.files { list_dir(&path, &opt.file_roots) } else { Msg::DirListing { path, parent: None, entries: Vec::new(), error: Some("o outro lado não liberou a transferência de arquivos".into()) } };
                     ch.send(&reply)?;
                 }
                 Msg::FileRequest { path } => {
                     if !perms.files {
                         ch.send(&Msg::Notice("o outro lado não liberou a transferência de arquivos".into()))?;
                     } else {
-                        match files.offer(&mut ch, Path::new(&path), None) {
+                        match confined(&opt.file_roots, Path::new(&path)).and_then(|p| files.offer(&mut ch, &p, None)) {
                             Ok(t) => {
                                 let _ = ev.send(HostEvent::File(t));
                             }
@@ -1845,6 +1911,49 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn files_stay_inside_the_allowed_folders() {
+        let d = std::fs::canonicalize(temp_dir("raizes")).unwrap();
+        let (shared, app) = (d.join("compartilhado"), d.join("app"));
+        std::fs::create_dir_all(shared.join("Download/Elo")).unwrap();
+        std::fs::create_dir_all(app.join("shared_prefs")).unwrap();
+        std::fs::write(shared.join("foto.jpg"), b"x").unwrap();
+        std::fs::write(app.join("shared_prefs/elo.xml"), b"segredo").unwrap();
+        std::os::unix::fs::symlink(&app, shared.join("atalho")).unwrap();
+        // A de recebidos fica dentro da compartilhada: vira uma raiz só.
+        let roots = vec![shared.clone(), shared.join("Download/Elo")];
+        assert_eq!(file_roots(&roots), vec![shared.clone()]);
+
+        let Msg::DirListing { path, parent, entries, error } = list_dir("", &roots) else { panic!() };
+        assert_eq!((path.as_str(), parent, error), (shared.to_str().unwrap(), None, None));
+        assert!(entries.iter().any(|e| e.name == "foto.jpg"));
+        let Msg::DirListing { parent, error, .. } = list_dir(shared.join("Download").to_str().unwrap(), &roots) else { panic!() };
+        assert_eq!((parent.as_deref(), error), (shared.to_str(), None));
+
+        // Fora das pastas: por caminho, por ".." ou por atalho, nada.
+        for p in [app.clone(), app.join("shared_prefs"), shared.join("../app/shared_prefs"), shared.join("atalho/shared_prefs"), PathBuf::from("/"), PathBuf::from(":unidades/../..")] {
+            let Msg::DirListing { entries, error, .. } = list_dir(p.to_str().unwrap(), &roots) else { panic!() };
+            assert!(entries.is_empty() && error.is_some(), "{p:?}");
+        }
+        for p in [app.join("shared_prefs/elo.xml"), shared.join("atalho/shared_prefs/elo.xml"), shared.join("../app/shared_prefs/elo.xml")] {
+            assert!(confined(&roots, &p).is_err(), "{p:?}");
+        }
+        assert_eq!(confined(&roots, &shared.join("Download/../foto.jpg")).unwrap(), shared.join("foto.jpg"));
+        // Sem pastas na lista (computador): tudo como antes.
+        assert!(confined(&[], &app.join("shared_prefs/elo.xml")).is_ok());
+        // Pastas que não existem não liberam nada.
+        assert!(confined(&[d.join("nao-existe")], &shared.join("foto.jpg")).is_err());
+
+        // Com duas raízes separadas, "unidades" lista as duas e é a de cima delas.
+        let two = vec![shared.clone(), app.join("shared_prefs")];
+        let Msg::DirListing { path, entries, .. } = list_dir("", &two) else { panic!() };
+        assert_eq!((path.as_str(), entries.len()), (elo_proto::msg::DRIVES, 2));
+        let Msg::DirListing { parent, .. } = list_dir(shared.to_str().unwrap(), &two) else { panic!() };
+        assert_eq!(parent.as_deref(), Some(elo_proto::msg::DRIVES));
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

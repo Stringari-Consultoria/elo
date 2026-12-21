@@ -714,7 +714,7 @@ impl EloApp {
             Some((code, user, _, _)) => (code.clone(), user.clone()),
             None => (self.support_code.as_ref().filter(|(_, exp)| tech_ca.is_some() && *exp > now).map(|(c, _)| c.clone()).unwrap_or_default(), String::new()),
         };
-        HostOptions { passwords, name: self.settings.device_name.clone(), downloads: self.settings.downloads.clone(), default_permissions: self.settings.default_permissions, restart: elo_core::platform::restart_computer, terminal: elo_core::platform::open_terminal, audio: true, id: self.my_id().unwrap_or_default().to_string(), tech_ca, support_code, support_tech, techs_direct: false }
+        HostOptions { passwords, name: self.settings.device_name.clone(), downloads: self.settings.downloads.clone(), default_permissions: self.settings.default_permissions, restart: elo_core::platform::restart_computer, terminal: elo_core::platform::open_terminal, audio: true, id: self.my_id().unwrap_or_default().to_string(), tech_ca, support_code, support_tech, techs_direct: false, file_roots: Vec::new() }
     }
 
     /// Servidor em uso: o local (se ligado) ou o configurado.
