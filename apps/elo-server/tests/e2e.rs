@@ -60,6 +60,19 @@ fn wait<T>(rx: &std::sync::mpsc::Receiver<T>, secs: u64, mut f: impl FnMut(&T) -
     None
 }
 
+/// Lê um arquivo que o servidor grava em segundo plano, esperando ele
+/// aparecer (no Windows do CI, uma espera fixa às vezes não bastava).
+fn read_file(path: &std::path::Path) -> String {
+    let end = Instant::now() + Duration::from_secs(10);
+    loop {
+        match std::fs::read_to_string(path) {
+            Ok(s) if !s.is_empty() => return s,
+            r if Instant::now() >= end => return r.unwrap(),
+            _ => std::thread::sleep(Duration::from_millis(50)),
+        }
+    }
+}
+
 /// Conexão de controle crua, sem TLS: `Hello` com o nome dado.
 fn raw_hello(port: u16, token: u8, name: &str) -> std::net::TcpStream {
     let mut c = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
@@ -79,7 +92,7 @@ fn flood_of_control_messages_loses_the_connection() {
     let enorme = format!("a\nb{}", "x".repeat(60_000));
     let mut c = raw_hello(port, 9, &enorme);
     std::thread::sleep(Duration::from_millis(300));
-    let saved = std::fs::read_to_string(dir.join("dispositivos.json")).unwrap();
+    let saved = read_file(&dir.join("dispositivos.json"));
     assert!(saved.len() < 2000 && !saved.contains("a\\nb"), "{}", &saved[..saved.len().min(200)]);
     // Manda sem ler as respostas: o servidor corta em vez de acumular.
     c.set_write_timeout(Some(Duration::from_secs(5))).unwrap();
@@ -403,7 +416,7 @@ fn wake_on_lan_relay() {
     write_frame(&mut c, &postcard::to_stdvec(&hello).unwrap()).unwrap();
     let FromServer::Welcome { id: off } = postcard::from_bytes(&read_frame(&mut c).unwrap()).unwrap() else { panic!() };
     drop(c);
-    let saved = std::fs::read_to_string(dir.join("dispositivos.json")).unwrap();
+    let saved = read_file(&dir.join("dispositivos.json"));
     assert!(saved.contains("aa:bb:cc:dd:ee:ff"), "{saved}");
     // Quem pede está na mesma rede (127.0.0.1): conta como repassador.
     let b = client::start(cfg.clone(), [13u8; 32], "Pede".into());
@@ -465,7 +478,7 @@ fn companies_techs_and_help_requests() {
     let _srv = Server(Command::new(env!("CARGO_BIN_EXE_elo-server")).args(["--listen", &format!("127.0.0.1:{port}"), "--data", dir.to_str().unwrap(), "--no-tls"]).spawn().unwrap());
     std::thread::sleep(Duration::from_millis(500));
     let cfg = ServerCfg { address: format!("127.0.0.1:{port}"), tls: false, pin: String::new() };
-    let setup = std::fs::read_to_string(dir.join("primeiro-acesso.txt")).unwrap();
+    let setup = read_file(&dir.join("primeiro-acesso.txt"));
     let code = setup.split_whitespace().find(|w| w.len() == 9 && w.contains('-')).expect("código no arquivo").to_string();
 
     // Técnico: sem técnicos ainda, o servidor pede o primeiro acesso.
@@ -484,7 +497,7 @@ fn companies_techs_and_help_requests() {
     assert_eq!(user, "ana");
     assert!(admin);
     assert!(!dir.join("primeiro-acesso.txt").exists(), "o código de primeiro acesso devia sumir");
-    let gestao = std::fs::read_to_string(dir.join("gestao.json")).unwrap();
+    let gestao = read_file(&dir.join("gestao.json"));
     assert!(!gestao.contains("s3nha-da-ana") && gestao.contains("$argon2"), "a senha não pode ficar em texto");
 
     // Empresa nova.
@@ -575,7 +588,7 @@ fn organization_access_and_membership() {
     let _srv = Server(Command::new(env!("CARGO_BIN_EXE_elo-server")).args(["--listen", &format!("127.0.0.1:{port}"), "--data", dir.to_str().unwrap(), "--no-tls"]).spawn().unwrap());
     std::thread::sleep(Duration::from_millis(500));
     let cfg = ServerCfg { address: format!("127.0.0.1:{port}"), tls: false, pin: String::new() };
-    let setup = std::fs::read_to_string(dir.join("primeiro-acesso.txt")).unwrap();
+    let setup = read_file(&dir.join("primeiro-acesso.txt"));
     let code = setup.split_whitespace().find(|w| w.len() == 9 && w.contains('-')).expect("código no arquivo").to_string();
 
     // Administrador e um computador que já usava o servidor antes de fechar.
@@ -655,7 +668,7 @@ fn organization_access_and_membership() {
 
     // O registro conta quem pediu, quem aprovou e quem foi barrado.
     std::thread::sleep(Duration::from_millis(300));
-    let log = std::fs::read_to_string(dir.join("organizacao.jsonl")).unwrap();
+    let log = read_file(&dir.join("organizacao.jsonl"));
     for ev in ["servidor_fechado", "acesso_negado", "entrou_no_servidor", "pedido", "aprovado", "recusado", "codigo_trocado", "login"] {
         assert!(log.contains(&format!("\"evento\":\"{ev}\"")), "falta {ev} no registro:\n{log}");
     }
@@ -728,7 +741,7 @@ fn organization_sso_login() {
     let _srv = Server(Command::new(env!("CARGO_BIN_EXE_elo-server")).args(["--listen", &format!("127.0.0.1:{port}"), "--data", dir.to_str().unwrap(), "--no-tls"]).spawn().unwrap());
     std::thread::sleep(Duration::from_millis(500));
     let cfg = ServerCfg { address: format!("127.0.0.1:{port}"), tls: false, pin: String::new() };
-    let setup = std::fs::read_to_string(dir.join("primeiro-acesso.txt")).unwrap();
+    let setup = read_file(&dir.join("primeiro-acesso.txt"));
     let code = setup.split_whitespace().find(|w| w.len() == 9 && w.contains('-')).expect("código no arquivo").to_string();
     let (issuer, kp) = fake_idp();
 
@@ -783,7 +796,7 @@ fn organization_sso_login() {
     assert!(matches!(login(&edu, "edu-2", "edu@empresa.com.br"), Event::LoggedIn { user, .. } if user == "edu@empresa.com.br"));
 
     std::thread::sleep(Duration::from_millis(300));
-    let log = std::fs::read_to_string(dir.join("organizacao.jsonl")).unwrap();
+    let log = read_file(&dir.join("organizacao.jsonl"));
     for ev in ["sso_configurado", "login_sso", "sso_recusado", "aprovado"] {
         assert!(log.contains(&format!("\"evento\":\"{ev}\"")), "falta {ev} no registro:\n{log}");
     }
@@ -857,7 +870,7 @@ fn only_approved_techs_reach_company_computers() {
     let _srv = Server(Command::new(env!("CARGO_BIN_EXE_elo-server")).args(["--listen", &format!("127.0.0.1:{port}"), "--data", dir.to_str().unwrap(), "--no-tls"]).spawn().unwrap());
     std::thread::sleep(Duration::from_millis(500));
     let cfg = ServerCfg { address: format!("127.0.0.1:{port}"), tls: false, pin: String::new() };
-    let setup = std::fs::read_to_string(dir.join("primeiro-acesso.txt")).unwrap();
+    let setup = read_file(&dir.join("primeiro-acesso.txt"));
     let code = setup.split_whitespace().find(|w| w.len() == 9 && w.contains('-')).unwrap().to_string();
     let tech = |seed: u8, secret: &[u8; 32]| client::start_with(cfg.clone(), [seed; 32], format!("Técnico {seed}"), client::Identity { access: String::new(), company: None, tech_token: None, tech_key: cert::to_hex(&cert::public_of(secret)) });
 
@@ -1096,7 +1109,7 @@ fn web_panel_for_admins() {
 
     // Administrador e um técnico comum.
     let cfg = ServerCfg { address: format!("127.0.0.1:{port}"), tls: false, pin: String::new() };
-    let setup = std::fs::read_to_string(dir.join("primeiro-acesso.txt")).unwrap();
+    let setup = read_file(&dir.join("primeiro-acesso.txt"));
     let code = setup.split_whitespace().find(|w| w.len() == 9 && w.contains('-')).expect("código no arquivo").to_string();
     let admin = client::start(cfg.clone(), [81u8; 32], "Notebook da Ana".into());
     assert!(wait(&admin.rx, 10, |e| matches!(e, Event::Online { .. })).is_some());
@@ -1149,7 +1162,7 @@ fn web_panel_for_admins() {
     assert_eq!(http(port, "POST", "/painel/api/sair", &act, "{}").0, 200);
     assert_eq!(http(port, "GET", "/painel/api/estado", &auth, "").0, 401, "o cookie devia ter saído");
 
-    let log = std::fs::read_to_string(dir.join("organizacao.jsonl")).unwrap();
+    let log = read_file(&dir.join("organizacao.jsonl"));
     assert!(log.contains("\"painel_entrada\"") && log.contains("\"painel_recusado\""), "{log}");
     admin.tx.send(client::Command::Quit).unwrap();
     ws.tx.send(client::Command::Quit).unwrap();
