@@ -734,20 +734,20 @@ mod native {
 #[cfg(not(target_os = "android"))]
 use arboard::Clipboard as Board;
 
-/// Android: a área de transferência não passa por aqui (ainda).
+/// Android: a área de transferência é a de quem embute o Elo (o app em Kotlin).
 #[cfg(target_os = "android")]
 struct Board;
 
 #[cfg(target_os = "android")]
 impl Board {
     fn new() -> Result<Board, ()> {
-        Err(())
+        crate::embedded::get().map(|_| Board).map_err(|_| ())
     }
     fn get_text(&mut self) -> Result<String, ()> {
-        Err(())
+        crate::embedded::get().ok().and_then(|p| p.clipboard_get()).ok_or(())
     }
-    fn set_text(&mut self, _t: String) -> Result<(), ()> {
-        Err(())
+    fn set_text(&mut self, t: String) -> Result<(), ()> {
+        if crate::embedded::get().is_ok_and(|p| p.clipboard_set(&t)) { Ok(()) } else { Err(()) }
     }
 }
 

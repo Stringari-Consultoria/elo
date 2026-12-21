@@ -19,6 +19,16 @@ pub trait Platform: Send + Sync {
     fn restart(&self) -> Result<(), String> {
         Err("este aparelho não reinicia por aqui".into())
     }
+    /// Último texto copiado no aparelho, se quem embute sabe (vai para quem
+    /// acessa). `None`: não sabe.
+    fn clipboard_get(&self) -> Option<String> {
+        None
+    }
+    /// Põe na área de transferência do aparelho o texto que quem acessa
+    /// copiou (para colar lá). `false`: não sabe.
+    fn clipboard_set(&self, _text: &str) -> bool {
+        false
+    }
 }
 
 static PLATFORM: OnceLock<Box<dyn Platform>> = OnceLock::new();
