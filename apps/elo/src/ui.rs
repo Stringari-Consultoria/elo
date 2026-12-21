@@ -482,7 +482,7 @@ impl EloApp {
                 let left_x = x0;
                 // Coluna da esquerda: destaque com o ID + acesso não assistido.
                 let mut left = ui.new_child(egui::UiBuilder::new().max_rect(egui::Rect::from_min_size(egui::pos2(left_x, top), Vec2::new(col, 1000.0))).layout(Layout::top_down(Align::Min)));
-                self.hero(&mut left, &p);
+                self.hero(&mut left);
                 left.add_space(12.0);
                 self.unattended_card(&mut left, &p);
                 let left_bottom = left.min_rect().bottom();
@@ -552,14 +552,15 @@ impl EloApp {
         restart
     }
 
-    /// Cartão azul com o ID deste computador e a senha temporária.
-    fn hero(&mut self, ui: &mut egui::Ui, p: &Palette) {
+    /// Cartão roxo com o ID deste computador e a senha temporária.
+    fn hero(&mut self, ui: &mut egui::Ui) {
         let white = Color32::WHITE;
         let soft = Color32::from_white_alpha(200);
-        let r = egui::Frame::new().fill(p.accent).corner_radius(CornerRadius::same(16)).inner_margin(Margin::same(22)).show(ui, |ui| {
+        // Superfície da marca: o roxo oficial nos dois temas.
+        egui::Frame::new().fill(theme::ROXO).corner_radius(CornerRadius::same(12)).inner_margin(Margin::same(22)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
-                ui.label(RichText::new(t!("SEU ID")).font(theme::semibold(11.0)).extra_letter_spacing(0.8).color(soft));
+                theme::brace_label(ui, t!("Seu ID"), soft);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let (t, c) = match &self.status {
                         Status::Online(_) => (t!("Online"), Color32::from_rgb(120, 240, 170)),
@@ -581,11 +582,8 @@ impl EloApp {
                 Status::Online(id) => {
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(pretty_id(&id)).font(theme::mono(40.0)).color(white));
-                        ui.add_space(4.0);
-                        if light_button(ui, Icon::Copy, t!("Copiar ID")).clicked() {
-                            copy(ui, &pretty_id(&id));
-                            self.toast(t!("ID copiado"));
-                        }
+                        ui.add_space(6.0);
+                        theme::copy_button_on_brand(ui, t!("Copiar ID"), t!("Copiado"), &pretty_id(&id));
                     });
                 }
                 Status::Connecting => {
@@ -601,7 +599,7 @@ impl EloApp {
                 }
             }
             ui.add_space(14.0);
-            ui.label(RichText::new(t!("SENHA TEMPORÁRIA")).font(theme::semibold(11.0)).extra_letter_spacing(0.8).color(soft));
+            ui.label(RichText::new(t!("SENHA TEMPORÁRIA")).font(theme::mono(11.5)).extra_letter_spacing(0.9).color(soft));
             ui.add_space(4.0);
             egui::Frame::new().fill(Color32::from_black_alpha(46)).corner_radius(CornerRadius::same(10)).inner_margin(Margin { left: 14, right: 6, top: 4, bottom: 4 }).show(ui, |ui| {
                 ui.horizontal(|ui| {
@@ -611,26 +609,18 @@ impl EloApp {
                     if light_button(ui, Icon::Eye, if self.show_temp { t!("Ocultar") } else { t!("Mostrar") }).clicked() {
                         self.show_temp = !self.show_temp;
                     }
-                    if light_button(ui, Icon::Copy, t!("Copiar senha")).clicked() {
-                        copy(ui, &self.temp_password);
-                        self.toast(t!("Senha copiada"));
-                    }
                     if light_button(ui, Icon::Refresh, t!("Gerar nova senha")).clicked() {
                         self.new_temp_password();
                         self.toast(t!("Nova senha temporária gerada (a anterior deixa de valer)"));
                     }
                 });
             });
+            ui.add_space(8.0);
+            let pw = self.temp_password.clone();
+            theme::copy_button_on_brand(ui, t!("Copiar senha"), t!("Copiado"), &pw);
             ui.add_space(10.0);
             ui.add(egui::Label::new(RichText::new(t!("Passe o ID e a senha para quem vai ajudar. Sem a senha, cada pedido precisa do seu aceite.")).size(12.0).color(soft)).wrap());
         });
-        // Anéis decorativos à direita (longe dos cantos arredondados).
-        let rect = r.response.rect;
-        let painter = ui.painter().with_clip_rect(rect.shrink(1.0));
-        let c = egui::pos2(rect.right() + 40.0, rect.bottom() - rect.height() * 0.28);
-        for (rad, a) in [(rect.height() * 0.52, 9u8), (rect.height() * 0.32, 12u8)] {
-            painter.circle_stroke(c, rad, Stroke::new(14.0, Color32::from_white_alpha(a)));
-        }
     }
 
     fn unattended_card(&mut self, ui: &mut egui::Ui, p: &Palette) {
@@ -1129,11 +1119,11 @@ impl EloApp {
             let p = if self.settings.dark { theme::DARK } else { theme::LIGHT };
             let mut decision: Option<bool> = None;
             let remaining = 90u64.saturating_sub(a.at.elapsed().as_secs());
-            egui::Modal::new(egui::Id::unique("ask")).frame(egui::Frame::new().fill(p.raised).stroke(Stroke::new(1.0, p.border)).corner_radius(CornerRadius::same(12)).inner_margin(Margin::same(22))).show(ctx, |ui| {
+            egui::Modal::new(egui::Id::unique("ask")).frame(theme::dialog_frame(&p)).show(ctx, |ui| {
                 ui.set_width(420.0);
                 ui.horizontal(|ui| {
                     icons::icon(ui, Icon::Shield, 20.0, p.warning);
-                    ui.label(RichText::new(t!("Pedido de acesso")).font(theme::semibold(17.0)).color(p.text));
+                    ui.label(RichText::new(t!("Pedido de acesso")).font(theme::semibold(19.0)).color(p.text));
                 });
                 ui.add_space(8.0);
                 ui.add(egui::Label::new(RichText::new(t!("{} (ID {}) quer acessar este computador.", a.from_name, pretty_id(&a.from_id))).size(13.5).color(p.text)).wrap());
@@ -1151,15 +1141,19 @@ impl EloApp {
                 ui.checkbox(&mut a.permissions.control, t!("Controlar mouse e teclado"));
                 ui.checkbox(&mut a.permissions.clipboard, t!("Área de transferência"));
                 ui.checkbox(&mut a.permissions.files, t!("Transferir arquivos"));
-                ui.add_space(12.0);
+                ui.add_space(14.0);
+                // Permitir é um compromisso: desliza até o fim (setas e End pelo teclado).
+                if theme::slide_to_confirm(ui, t!("Deslize para permitir"), t!("Permitido"), ui.available_width()) {
+                    decision = Some(true);
+                }
+                ui.add_space(10.0);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if theme::primary(ui, None, t!("Aceitar"), None).clicked() {
-                        decision = Some(true);
-                    }
-                    if theme::secondary(ui, None, t!("Recusar")).clicked() {
+                    if theme::ghost(ui, None, t!("Recusar")).clicked() {
                         decision = Some(false);
                     }
-                    ui.label(RichText::new(t!("{} s", remaining)).size(11.5).color(p.muted));
+                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                        ui.label(RichText::new(t!("{} s", remaining)).size(11.5).color(p.muted));
+                    });
                 });
             });
             if remaining == 0 {
@@ -1192,7 +1186,7 @@ impl EloApp {
         };
         let reported = if f.name.is_empty() { pretty_id(&f.id) } else { format!("{} · {}", f.name, pretty_id(&f.id)) };
         let (mut save, mut close) = (false, false);
-        egui::Modal::new(egui::Id::unique("favorito")).frame(egui::Frame::new().fill(p.raised).stroke(Stroke::new(1.0, p.border)).corner_radius(CornerRadius::same(12)).inner_margin(Margin::same(22))).show(ctx, |ui| {
+        egui::Modal::new(egui::Id::unique("favorito")).frame(theme::dialog_frame(&p)).show(ctx, |ui| {
             ui.set_width(420.0);
             ui.horizontal(|ui| {
                 icons::icon(ui, Icon::Star, 18.0, p.warning);
@@ -1262,7 +1256,7 @@ impl EloApp {
         let dur = |s: u64| -> String { if s < 60 { t!("{} s", s) } else if s < 3600 { t!("{} min", s / 60) } else { t!("{} h {} min", s / 3600, format!("{:02}", (s % 3600) / 60)) } };
         let who = |name: &str, id: &str| { if name.is_empty() { pretty_id(id) } else { t!("{} ({})", name, pretty_id(id)) } };
         let max_h = (ctx.content_rect().height() - 160.0).max(240.0);
-        egui::Modal::new(egui::Id::unique("painel")).frame(egui::Frame::new().fill(p.raised).stroke(Stroke::new(1.0, p.border)).corner_radius(CornerRadius::same(14)).inner_margin(Margin::same(22))).show(ctx, |ui| {
+        egui::Modal::new(egui::Id::unique("painel")).frame(theme::dialog_frame(&p)).show(ctx, |ui| {
             ui.set_width(640.0);
             ui.horizontal(|ui| {
                 icons::icon(ui, Icon::Globe, 18.0, p.accent);
@@ -1778,16 +1772,9 @@ impl EloApp {
             return;
         }
         egui::Area::new(egui::Id::unique("toasts")).order(egui::Order::Foreground).anchor(Align2::RIGHT_BOTTOM, Vec2::new(-16.0, -40.0)).show(ctx, |ui| {
-            let p = pal(ui);
             for t in self.toasts.iter().rev().take(4) {
-                egui::Frame::new().fill(p.raised).stroke(Stroke::new(1.0, p.border)).corner_radius(CornerRadius::same(10)).inner_margin(Margin::symmetric(12, 8)).shadow(ui.visuals().popup_shadow).show(ui, |ui| {
-                    ui.set_max_width(420.0);
-                    ui.horizontal(|ui| {
-                        icons::icon(ui, if t.error { Icon::Alert } else { Icon::Check }, 15.0, if t.error { p.danger } else { p.success });
-                        ui.add(egui::Label::new(RichText::new(&t.text).size(12.5).color(p.text)).wrap());
-                    });
-                });
-                ui.add_space(6.0);
+                theme::toast(ui, if t.error { theme::Tone::Accent } else { theme::Tone::Success }, &t.text);
+                ui.add_space(8.0);
             }
         });
     }
@@ -2317,7 +2304,7 @@ pub(crate) fn ago(when: u64) -> String {
 pub(crate) fn big_button(ui: &mut egui::Ui, p: &Palette, text: &str, enabled: bool) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 46.0), if enabled { Sense::click() } else { Sense::hover() });
     let fill = if !enabled {
-        theme::alpha(p.accent, 0.5)
+        p.dis_bg
     } else if resp.is_pointer_button_down_on() {
         p.accent_pressed
     } else if resp.hovered() {
@@ -2325,8 +2312,11 @@ pub(crate) fn big_button(ui: &mut egui::Ui, p: &Palette, text: &str, enabled: bo
     } else {
         p.accent
     };
-    ui.painter().rect_filled(rect, CornerRadius::same(10), fill);
+    ui.painter().rect_filled(rect, CornerRadius::same(theme::radius::MD), fill);
     ui.painter().text(rect.center(), Align2::CENTER_CENTER, text, theme::semibold(14.0), p.on_accent);
+    if resp.has_focus() {
+        theme::focus_ring(ui, rect, theme::radius::MD);
+    }
     if enabled { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp }
 }
 
@@ -2363,7 +2353,9 @@ pub(crate) fn os_color(os: &str) -> Color32 {
 fn tile(ui: &mut egui::Ui, p: &Palette, id: &str, name: &str, sub_name: &str, os: &str, fav: bool, out: &mut TileOut) {
     // O fundo clicável vem primeiro; os botões por cima recebem os próprios cliques.
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 66.0), Sense::click());
-    let hovered = resp.hovered();
+    // Ponteiro dentro do cartão, mesmo sobre os botões dele: com `resp.hovered()` os botões
+    // sumiam ao receber o mouse (o fundo perde o hover), voltavam no quadro seguinte e piscavam.
+    let hovered = ui.rect_contains_pointer(rect);
     let painter = ui.painter();
     painter.rect(rect, CornerRadius::same(12), if hovered { p.hover } else { p.surface }, Stroke::new(1.0, if hovered { theme::alpha(p.accent, 0.55) } else { p.border }), egui::StrokeKind::Inside);
     let av = egui::pos2(rect.left() + 32.0, rect.center().y);
@@ -2391,7 +2383,7 @@ fn tile(ui: &mut egui::Ui, p: &Palette, id: &str, name: &str, sub_name: &str, os
     }
     // Ligar pelo Wake-on-LAN (aparece ao passar o mouse).
     let mut x = rect.right() - 52.0;
-    if hovered || sr.hovered() {
+    if hovered {
         let wr = egui::Rect::from_center_size(egui::pos2(x, rect.center().y), Vec2::splat(28.0));
         let w = ui.put(wr, egui::Button::new("").frame(false)).on_hover_text(t!("Ligar este computador (Wake-on-LAN)"));
         icons::paint(ui.painter(), wr.shrink(7.0), Icon::Power, if w.hovered() { p.success } else { p.muted });
@@ -2400,7 +2392,7 @@ fn tile(ui: &mut egui::Ui, p: &Palette, id: &str, name: &str, sub_name: &str, os
         }
         x -= 28.0;
     }
-    if fav && (hovered || sr.hovered()) {
+    if fav && hovered {
         let edit = egui::Rect::from_center_size(egui::pos2(x, rect.center().y), Vec2::splat(28.0));
         let er = ui.put(edit, egui::Button::new("").frame(false)).on_hover_text(t!("Editar nome e senha"));
         icons::paint(ui.painter(), edit.shrink(7.0), Icon::Edit, if er.hovered() { p.text } else { p.muted });

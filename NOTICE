@@ -53,5 +53,9 @@ Fontes incluídas em assets/fonts, sob a SIL Open Font License 1.1:
   - Montserrat (assets/fonts/Montserrat-OFL.txt)
   - Source Code Pro (assets/fonts/SourceCodePro-OFL.txt)
 
+Ícones do painel web do servidor (apps/elo-server/src/painel/app.js): traços do
+Lucide v0.460.0 (https://lucide.dev), sob a licença ISC (LICENSES/ISC.txt); as
+partes que vêm do Feather, sob a licença MIT (LICENSES/MIT.txt).
+
 TeamViewer e AnyDesk são marcas de seus respectivos donos. Este projeto não é
 afiliado a eles nem endossado por eles.

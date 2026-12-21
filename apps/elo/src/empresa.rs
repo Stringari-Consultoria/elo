@@ -517,7 +517,7 @@ impl EloApp {
     pub fn clients_dialogs(&mut self, ctx: &egui::Context) {
         let Some(o) = self.overview.clone() else { return ; };
         let p = if self.settings.dark { theme::DARK } else { theme::LIGHT };
-        let frame = egui::Frame::new().fill(p.raised).stroke(Stroke::new(1.0, p.border)).corner_radius(CornerRadius::same(12)).inner_margin(Margin::same(22));
+        let frame = theme::dialog_frame(&p);
         // Código de suporte: o técnico passa o código dele e a pessoa digita
         // no aparelho (o pedido vem só para ele, que entra sem aceite). Para
         // o Elo Cliente antigo, dá para digitar o código da tela da pessoa.
@@ -857,7 +857,10 @@ impl EloApp {
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(format!("{} ({}){}", t.name, t.user, if t.admin { t!(" · administrador") } else { "" })).size(12.5).color(p.text));
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if t.user != o.me.user && ui.small_button(t!("Remover")).clicked() {
+                            // Irreversível: segurar substitui a caixa de confirmação.
+                            if t.user != o.me.user
+                                && ui.push_id(&t.user, |ui| theme::hold_button(ui, t!("Segure para remover"), t!("Continue segurando"), t!("Removido"))).inner
+                            {
                                 remove = Some(t.user.clone());
                             }
                         });
@@ -970,7 +973,7 @@ impl EloApp {
                 }
             }
             if let Some(user) = remove {
-                self.clients.confirm = Some((t!("Remover o técnico {}? Ele sai na hora de todos os apps.", user), Manage::DeleteTech { user }));
+                self.manage(Manage::DeleteTech { user });
             }
             if close {
                 self.clients.techs_open = false;
@@ -1151,7 +1154,7 @@ impl EloApp {
     pub fn access_dialog(&mut self, ctx: &egui::Context) {
         let Some((org, wrong)) = self.access_prompt.clone() else { return };
         let p = if self.settings.dark { theme::DARK } else { theme::LIGHT };
-        let frame = egui::Frame::new().fill(p.raised).stroke(Stroke::new(1.0, p.border)).corner_radius(CornerRadius::same(12)).inner_margin(Margin::same(22));
+        let frame = theme::dialog_frame(&p);
         let (mut ok, mut close) = (false, false);
         egui::Modal::new(egui::Id::unique("codigo-acesso")).frame(frame).show(ctx, |ui| {
             ui.set_width(440.0);

@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Stringari Design System aplicado ao egui (compartilhado pelos produtos Stringari).
 //!
-//! Fonte: o canvas "Stringari Design System" (tokens semânticos light/dark, Geist para a
-//! interface, JetBrains Mono para dados e código, Cobalto como acento, Faísca exclusiva da IA).
+//! Fonte: o design system da Stringari (tokens claro e escuro, Montserrat para a interface,
+//! Source Code Pro para dados e rótulos, roxo como ação e rosa como destaque) e os seus
+//! componentes (Button, Card, Badge, BraceLabel, Switch, Tabs, CopyButton, HoldButton,
+//! SlideToConfirm, Dialog e Toast), desenhados aqui no tamanho de um app de computador.
 //! Nenhum componente usa cor crua: tudo passa por `Palette`.
 
 use std::sync::Arc;
@@ -71,46 +73,49 @@ const fn hex(rgb: u32) -> Color32 {
     Color32::from_rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
 }
 
+/// Roxo oficial da marca: superfícies da marca nos dois temas.
+pub const ROXO: Color32 = hex(0x4F4394);
+
 pub const DARK: Palette = Palette {
     dark: true,
-    bg: hex(0x13111C),
-    chrome: hex(0x171522),
+    bg: hex(0x14111F),
+    chrome: hex(0x1A1628),
     surface: hex(0x1E1A2E),
     panel: hex(0x221E33),
-    sunken: hex(0x100E18),
-    hover: hex(0x2A2540),
-    selected: hex(0x332B61),
-    border: hex(0x2E2944),
-    border_strong: hex(0x433C5E),
-    text: hex(0xF1EFFA),
-    text2: hex(0xB9B4CC),
-    muted: hex(0x9A95AD),
+    sunken: hex(0x272138),
+    hover: hex(0x272138),
+    selected: hex(0x393057),
+    border: hex(0x352F4C),
+    border_strong: hex(0x7F76A0),
+    text: hex(0xF4F2FB),
+    text2: hex(0xADA6C4),
+    muted: hex(0x9A93B4),
     line_no: hex(0x6B6585),
     line_active: hex(0x25213A),
-    accent: hex(0x6B5FC0),
-    accent_text: hex(0x9A92C9),
-    focus: hex(0x9A92C9),
+    accent: hex(0x6F60C8),
+    accent_text: hex(0xB8AFE8),
+    focus: hex(0xB8AFE8),
     on_accent: hex(0xFFFFFF),
     ai: hex(0xD33765),
-    ai_text: hex(0xF08DAA),
-    ai_subtle: hex(0x3A1626),
+    ai_text: hex(0xF58BAA),
+    ai_subtle: hex(0x43192A),
     ai_border: hex(0x7A2A45),
-    success: hex(0x4FBF8A),
-    warning: hex(0xE0A64A),
-    warning_bg: hex(0x2E2414),
-    danger: hex(0xE8668A),
-    danger_bg: hex(0x3A1626),
+    success: hex(0x7FD1A8),
+    warning: hex(0xE9B65A),
+    warning_bg: hex(0x3A2B0F),
+    danger: hex(0xF58BAA),
+    danger_bg: hex(0x43192A),
     row_alt: hex(0x1A1727),
-    raised: hex(0x25213A),
-    pressed: hex(0x2E2944),
-    dis_text: hex(0x5C5674),
-    dis_bg: hex(0x221E33),
-    accent_hover: hex(0x5D50B0),
+    raised: hex(0x1E1A2E),
+    pressed: hex(0x393057),
+    dis_text: hex(0x6F6791),
+    dis_bg: hex(0x2C273E),
+    accent_hover: hex(0x5D4FB0),
     accent_pressed: hex(0x4F4394),
-    success_bg: hex(0x15291F),
+    success_bg: hex(0x16332A),
     danger_fill: hex(0xB02A52),
     danger_border: hex(0x7A2A45),
-    scrim: Color32::from_rgba_premultiplied(0, 0, 0, 140),
+    scrim: Color32::from_rgba_premultiplied(5, 4, 10, 173),
     kw: hex(0x9A92C9),
     func: hex(0xF08DAA),
     string: hex(0x6FD49B),
@@ -129,7 +134,7 @@ pub const LIGHT: Palette = Palette {
     hover: hex(0xF1EFFA),
     selected: hex(0xE4E1F3),
     border: hex(0xE3E0EE),
-    border_strong: hex(0xCBC6DD),
+    border_strong: hex(0x8C85A6),
     text: hex(0x1E1A2E),
     text2: hex(0x5D5870),
     muted: hex(0x75708A),
@@ -143,25 +148,25 @@ pub const LIGHT: Palette = Palette {
     ai_text: hex(0xB02A52),
     ai_subtle: hex(0xFBE6EC),
     ai_border: hex(0xF2B3C6),
-    success: hex(0x2F7D5B),
+    success: hex(0x2A7354),
     warning: hex(0x9A6200),
     warning_bg: hex(0xFBF0DC),
     danger: hex(0xB02A52),
     danger_bg: hex(0xFBE6EC),
     row_alt: hex(0xFBFAFC),
     raised: hex(0xFFFFFF),
-    pressed: hex(0xE3E0EE),
-    dis_text: hex(0xA9A4BA),
+    pressed: hex(0xE4E1F3),
+    dis_text: hex(0x9A92C9),
     dis_bg: hex(0xF1EFFA),
     accent_hover: hex(0x3F3577),
     accent_pressed: hex(0x332B61),
     success_bg: hex(0xE3F2EA),
     danger_fill: hex(0xB02A52),
     danger_border: hex(0xF2B3C6),
-    scrim: Color32::from_rgba_premultiplied(14, 12, 22, 122),
+    scrim: Color32::from_rgba_premultiplied(14, 12, 22, 122), // tinta a 48%
     kw: hex(0x4F4394),
     func: hex(0xB02A52),
-    string: hex(0x2F7D5B),
+    string: hex(0x2A7354),
     num: hex(0x9A6200),
     ty: hex(0x3F3577),
     comment: hex(0x75708A),
@@ -366,228 +371,203 @@ pub fn apply(ctx: &egui::Context, dark: bool) {
 // ---------------------------------------------------------------------------------------
 // Componentes
 
-fn button_with_icon(
-    ui: &mut egui::Ui,
-    icon: Option<Icon>,
-    text: &str,
-    fg: Color32,
+/// Anel de foco do design system: 2 px do fundo e 2 px de roxo por fora do controle.
+pub fn focus_ring(ui: &egui::Ui, rect: egui::Rect, radius: u8) {
+    let p = pal(ui);
+    ui.painter().rect_stroke(
+        rect.expand(2.0),
+        CornerRadius::same(radius.saturating_add(2)),
+        Stroke::new(2.0, p.focus),
+        egui::StrokeKind::Outside,
+    );
+}
+
+/// Cores de um botão: fundo, fundo com o mouse, fundo apertado, texto e borda.
+#[derive(Clone, Copy)]
+struct ButtonColors {
     fill: Color32,
+    hover: Color32,
+    press: Color32,
+    fg: Color32,
     stroke: Stroke,
-    hint: Option<&str>,
-) -> egui::Response {
-    let font = medium(13.0);
-    let galley = ui.painter().layout_no_wrap(text.to_string(), font, fg);
-    let hint_galley = hint.map(|h| {
-        ui.painter()
-            .layout_no_wrap(h.to_string(), mono(11.0), alpha(fg, 0.8))
-    });
+}
+
+fn button_with_icon(ui: &mut egui::Ui, icon: Option<Icon>, text: &str, c: ButtonColors, hint: Option<&str>) -> egui::Response {
+    let font = semibold(13.0);
+    let galley = ui.painter().layout_no_wrap(text.to_string(), font, c.fg);
+    let hint_galley = hint.map(|h| ui.painter().layout_no_wrap(h.to_string(), mono(11.0), alpha(c.fg, 0.8)));
     let icon_w = if icon.is_some() { 14.0 + 6.0 } else { 0.0 };
     let hint_w = hint_galley.as_ref().map_or(0.0, |g| g.size().x + 6.0);
-    let pad = if text.is_empty() { 7.0 } else { 10.0 };
-    let w = pad * 2.0 + icon_w + galley.size().x + hint_w
-        - if text.is_empty() && icon.is_some() {
-            6.0
-        } else {
-            0.0
-        };
+    let pad = if text.is_empty() { 7.0 } else { 12.0 };
+    let w = pad * 2.0 + icon_w + galley.size().x + hint_w - if text.is_empty() && icon.is_some() { 6.0 } else { 0.0 };
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 28.0), egui::Sense::click());
     if ui.is_rect_visible(rect) {
-        let hovered = resp.hovered();
         let down = resp.is_pointer_button_down_on();
-        let p = pal(ui);
-        let fill = if fill == p.accent {
-            if down { p.accent_pressed } else if hovered { p.accent_hover } else { fill }
-        } else if fill == Color32::TRANSPARENT || fill == p.surface {
-            if down { p.pressed } else if hovered { p.hover } else { fill }
-        } else if down {
-            lighten(lighten(fill, !ui.visuals().dark_mode), !ui.visuals().dark_mode)
-        } else if hovered {
-            lighten(fill, ui.visuals().dark_mode)
-        } else {
-            fill
-        };
-        ui.painter().rect(
-            rect,
-            CornerRadius::same(radius::SM),
-            fill,
-            stroke,
-            egui::StrokeKind::Inside,
-        );
+        let fill = if down { c.press } else if resp.hovered() { c.hover } else { c.fill };
+        // Apertado: encolhe um pouco (scale .98 do design system).
+        let r = if down { rect.shrink2(Vec2::new(rect.width() * 0.01, rect.height() * 0.01)) } else { rect };
+        ui.painter().rect(r, CornerRadius::same(radius::MD), fill, c.stroke, egui::StrokeKind::Inside);
         let mut x = rect.left() + pad;
         if let Some(i) = icon {
-            let r = egui::Rect::from_center_size(
-                egui::pos2(x + 7.0, rect.center().y),
-                Vec2::splat(14.0),
-            );
-            icons::paint(ui.painter(), r, i, fg);
+            let ir = egui::Rect::from_center_size(egui::pos2(x + 7.0, rect.center().y), Vec2::splat(14.0));
+            icons::paint(ui.painter(), ir, i, c.fg);
             x += icon_w;
         }
-        ui.painter().galley(
-            egui::pos2(x, rect.center().y - galley.size().y / 2.0),
-            galley.clone(),
-            fg,
-        );
+        ui.painter().galley(egui::pos2(x, rect.center().y - galley.size().y / 2.0), galley.clone(), c.fg);
         x += galley.size().x + 6.0;
         if let Some(h) = hint_galley {
-            ui.painter()
-                .galley(egui::pos2(x, rect.center().y - h.size().y / 2.0), h, fg);
+            ui.painter().galley(egui::pos2(x, rect.center().y - h.size().y / 2.0), h, c.fg);
         }
         if resp.has_focus() {
-            ui.painter().rect_stroke(
-                rect.expand(2.0),
-                CornerRadius::same(radius::MD),
-                Stroke::new(2.0, pal(ui).focus),
-                egui::StrokeKind::Outside,
-            );
+            focus_ring(ui, rect, radius::MD);
         }
     }
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-fn lighten(c: Color32, dark: bool) -> Color32 {
-    let f = |x: u8| {
-        if dark {
-            x.saturating_add(18)
-        } else {
-            (x as f32 * 0.9) as u8
-        }
-    };
-    Color32::from_rgb(f(c.r()), f(c.g()), f(c.b()))
-}
-
-/// Ação principal (Cobalto).
-pub fn primary(
-    ui: &mut egui::Ui,
-    icon: Option<Icon>,
-    text: &str,
-    hint: Option<&str>,
-) -> egui::Response {
+/// Ação principal (roxo; escurece um passo com o mouse e outro ao apertar).
+pub fn primary(ui: &mut egui::Ui, icon: Option<Icon>, text: &str, hint: Option<&str>) -> egui::Response {
     let p = pal(ui);
-    button_with_icon(ui, icon, text, p.on_accent, p.accent, Stroke::NONE, hint)
+    let c = ButtonColors { fill: p.accent, hover: p.accent_hover, press: p.accent_pressed, fg: p.on_accent, stroke: Stroke::NONE };
+    button_with_icon(ui, icon, text, c, hint)
 }
 
-/// Secundário com contorno.
+/// Secundário: contorno roxo de 1,5 px e texto roxo; com o mouse, fundo lavanda.
 pub fn secondary(ui: &mut egui::Ui, icon: Option<Icon>, text: &str) -> egui::Response {
     let p = pal(ui);
-    button_with_icon(
-        ui,
-        icon,
-        text,
-        p.text,
-        Color32::TRANSPARENT,
-        Stroke::new(1.0, p.border_strong),
-        None,
-    )
+    let c = ButtonColors { fill: p.surface, hover: p.hover, press: p.selected, fg: p.accent_text, stroke: Stroke::new(1.5, p.accent_text) };
+    button_with_icon(ui, icon, text, c, None)
 }
 
-/// Sem contorno.
+/// Fantasma: só o texto roxo; com o mouse, fundo lavanda.
 pub fn ghost(ui: &mut egui::Ui, icon: Option<Icon>, text: &str) -> egui::Response {
     let p = pal(ui);
-    button_with_icon(
-        ui,
-        icon,
-        text,
-        p.text2,
-        Color32::TRANSPARENT,
-        Stroke::NONE,
-        None,
-    )
+    let c = ButtonColors { fill: Color32::TRANSPARENT, hover: p.hover, press: p.selected, fg: p.accent_text, stroke: Stroke::NONE };
+    button_with_icon(ui, icon, text, c, None)
 }
 
-/// Ação de IA, sutil (sempre com a faísca).
+/// Destaque (rosa): o lado emocional da marca. Só em títulos e botões (contraste 4,7:1).
 pub fn ai_subtle(ui: &mut egui::Ui, text: &str) -> egui::Response {
     let p = pal(ui);
-    button_with_icon(
-        ui,
-        Some(Icon::Spark),
-        text,
-        p.ai_text,
-        p.ai_subtle,
-        Stroke::NONE,
-        None,
-    )
+    let c = ButtonColors { fill: p.ai_subtle, hover: p.ai_subtle, press: p.ai_border, fg: p.ai_text, stroke: Stroke::NONE };
+    button_with_icon(ui, Some(Icon::Spark), text, c, None)
 }
 
-/// Ação de IA, cheia (confirmar o que a IA sugeriu).
+/// Destaque cheio (rosa).
 pub fn ai_primary(ui: &mut egui::Ui, text: &str) -> egui::Response {
     let p = pal(ui);
-    button_with_icon(
-        ui,
-        Some(Icon::Spark),
-        text,
-        p.on_accent,
-        p.ai,
-        Stroke::NONE,
-        None,
-    )
+    let c = ButtonColors { fill: p.ai, hover: p.danger_fill, press: p.danger_fill, fg: p.on_accent, stroke: Stroke::NONE };
+    button_with_icon(ui, Some(Icon::Spark), text, c, None)
 }
 
 pub fn danger_button(ui: &mut egui::Ui, text: &str) -> egui::Response {
     let p = pal(ui);
-    button_with_icon(ui, None, text, p.on_accent, p.danger_fill, Stroke::NONE, None)
+    let c = ButtonColors { fill: p.danger_fill, hover: lighten(p.danger_fill, p.dark), press: lighten(lighten(p.danger_fill, p.dark), p.dark), fg: p.on_accent, stroke: Stroke::NONE };
+    button_with_icon(ui, None, text, c, None)
 }
 
 /// Perigo sutil: ações destrutivas secundárias ("Descartar", "Remover do arquivo").
 pub fn danger_subtle(ui: &mut egui::Ui, icon: Option<Icon>, text: &str) -> egui::Response {
     let p = pal(ui);
-    button_with_icon(ui, icon, text, p.danger, Color32::TRANSPARENT, Stroke::new(1.0, p.danger_border), None)
+    let c = ButtonColors { fill: Color32::TRANSPARENT, hover: p.danger_bg, press: p.danger_bg, fg: p.danger, stroke: Stroke::new(1.0, p.danger_border) };
+    button_with_icon(ui, icon, text, c, None)
 }
 
-/// Primário com ícone e atalho opcional.
+fn lighten(c: Color32, dark: bool) -> Color32 {
+    let f = |x: u8| if dark { x.saturating_add(18) } else { (x as f32 * 0.9) as u8 };
+    Color32::from_rgb(f(c.r()), f(c.g()), f(c.b()))
+}
+
+/// Primário com ícone.
 pub fn primary_icon(ui: &mut egui::Ui, icon: Icon, text: &str) -> egui::Response {
-    let p = pal(ui);
-    button_with_icon(ui, Some(icon), text, p.on_accent, p.accent, Stroke::NONE, None)
+    primary(ui, Some(icon), text, None)
 }
 
-/// Switch 32×18 (aplica na hora, sem "Salvar").
+/// Interruptor elástico (aplica na hora, sem "Salvar"): a borda da frente do botão chega
+/// primeiro e a de trás alcança com uma mola, como o Switch do design system.
 pub fn switch(ui: &mut egui::Ui, on: &mut bool, label: &str) -> egui::Response {
     let p = pal(ui);
     let galley = ui.painter().layout_no_wrap(label.to_string(), FontId::proportional(13.0), p.text);
-    let w = 32.0 + if label.is_empty() { 0.0 } else { 8.0 + galley.size().x };
+    let (tw, th) = (40.0, 24.0);
+    let w = tw + if label.is_empty() { 0.0 } else { 10.0 + galley.size().x };
     let (rect, mut resp) = ui.allocate_exact_size(Vec2::new(w, 28.0), egui::Sense::click());
     if resp.clicked() {
         *on = !*on;
         resp.mark_changed();
     }
-    let t = ui.ctx().animate_bool(resp.id, *on);
-    let track = egui::Rect::from_min_size(egui::pos2(rect.left(), rect.center().y - 9.0), Vec2::new(32.0, 18.0));
-    let fill = if *on { p.accent } else if p.dark { p.border_strong } else { hex(0xB4BCC8) };
-    ui.painter().rect_filled(track, CornerRadius::same(9), fill);
-    let x = egui::lerp(track.left() + 9.0..=track.right() - 9.0, t);
-    ui.painter().circle_filled(egui::pos2(x, track.center().y), 7.0, Color32::WHITE);
+    let ctx = ui.ctx();
+    // Cada borda tem a sua animação: a da frente rápida, a de trás com mola.
+    let right_edge = ctx.animate_bool_with_time_and_easing(resp.id.with("d"), *on, if *on { 0.2 } else { 0.48 }, if *on { egui::emath::easing::cubic_out } else { egui::emath::easing::back_out });
+    let left_edge = ctx.animate_bool_with_time_and_easing(resp.id.with("e"), *on, if *on { 0.48 } else { 0.2 }, if *on { egui::emath::easing::back_out } else { egui::emath::easing::cubic_out });
+    let t = ctx.animate_bool(resp.id, *on);
+    let track = egui::Rect::from_min_size(egui::pos2(rect.left(), rect.center().y - th / 2.0), Vec2::new(tw, th));
+    let off = p.border_strong;
+    let fill = Color32::from_rgb(
+        egui::lerp(off.r() as f32..=p.accent.r() as f32, t) as u8,
+        egui::lerp(off.g() as f32..=p.accent.g() as f32, t) as u8,
+        egui::lerp(off.b() as f32..=p.accent.b() as f32, t) as u8,
+    );
+    ui.painter().rect_filled(track, CornerRadius::same(255), fill);
+    let knob = th - 6.0;
+    let travel = tw - 6.0 - knob;
+    let grow = if resp.is_pointer_button_down_on() { 5.0 } else { 0.0 };
+    let l = track.left() + 3.0 + travel * left_edge - if *on { grow } else { 0.0 };
+    let r = track.left() + 3.0 + knob + travel * right_edge + if *on { 0.0 } else { grow };
+    let k = egui::Rect::from_min_max(egui::pos2(l.min(r - knob * 0.6), track.top() + 3.0), egui::pos2(r, track.bottom() - 3.0));
+    ui.painter().rect_filled(k.translate(Vec2::new(0.0, 0.5)), CornerRadius::same(255), Color32::from_black_alpha(30));
+    ui.painter().rect_filled(k, CornerRadius::same(255), Color32::WHITE);
     if !label.is_empty() {
-        ui.painter().galley(egui::pos2(track.right() + 8.0, rect.center().y - galley.size().y / 2.0), galley, p.text);
+        ui.painter().galley(egui::pos2(track.right() + 10.0, rect.center().y - galley.size().y / 2.0), galley, p.text);
     }
     if resp.has_focus() {
-        ui.painter().rect_stroke(track.expand(2.0), CornerRadius::same(11), Stroke::new(2.0, p.focus), egui::StrokeKind::Outside);
+        focus_ring(ui, track, 12);
     }
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-/// SegmentedControl: 30 de altura, itens de 26, raio 6. Para trocar visualização.
+/// Abas em pílula (Tabs do design system): fundo lavanda e um indicador claro que desliza e
+/// estica na direção da aba nova (a borda da frente vai primeiro).
 pub fn segmented(ui: &mut egui::Ui, selected: &mut usize, items: &[&str]) -> egui::Response {
     let p = pal(ui);
-    let font = medium(12.0);
-    let widths: Vec<f32> = items.iter().map(|t| ui.painter().layout_no_wrap(t.to_string(), font.clone(), p.text).size().x + 20.0).collect();
-    let total: f32 = widths.iter().sum::<f32>() + 4.0;
-    let (rect, mut resp) = ui.allocate_exact_size(Vec2::new(total, 30.0), egui::Sense::hover());
-    ui.painter().rect_filled(rect, CornerRadius::same(radius::SM), p.sunken);
-    let mut x = rect.left() + 2.0;
+    let font = semibold(12.5);
+    let widths: Vec<f32> = items.iter().map(|t| ui.painter().layout_no_wrap(t.to_string(), font.clone(), p.text).size().x + 24.0).collect();
+    let gap = 2.0;
+    let total: f32 = widths.iter().sum::<f32>() + gap * (items.len().saturating_sub(1)) as f32 + 6.0;
+    let (rect, mut resp) = ui.allocate_exact_size(Vec2::new(total, 32.0), egui::Sense::hover());
+    ui.painter().rect_filled(rect, CornerRadius::same(radius::MD), p.sunken);
+    let mut lefts = Vec::with_capacity(items.len());
+    let mut x = rect.left() + 3.0;
+    for w in &widths {
+        lefts.push(x);
+        x += w + gap;
+    }
+    // Indicador: cada borda anima com o seu tempo (a da frente 0,2 s, a de trás 0,48 s).
+    let cur = (*selected).min(items.len().saturating_sub(1));
+    let target_l = lefts.get(cur).copied().unwrap_or(rect.left());
+    let target_r = target_l + widths.get(cur).copied().unwrap_or(0.0);
+    let id = resp.id;
+    let prev_l = ui.ctx().data(|d| d.get_temp::<f32>(id.with("l"))).unwrap_or(target_l);
+    let going_right = target_l > prev_l + 0.5;
+    let going_left = target_l < prev_l - 0.5;
+    let l = ui.ctx().animate_value_with_time(id.with("al"), target_l, if going_right { 0.48 } else { 0.2 });
+    let r = ui.ctx().animate_value_with_time(id.with("ar"), target_r, if going_left { 0.48 } else { 0.2 });
+    ui.ctx().data_mut(|d| d.insert_temp(id.with("l"), l));
+    let ind = egui::Rect::from_min_max(egui::pos2(l, rect.top() + 3.0), egui::pos2(r, rect.bottom() - 3.0));
+    ui.painter().rect_filled(ind.translate(Vec2::new(0.0, 1.0)), CornerRadius::same(radius::SM), Color32::from_black_alpha(if p.dark { 60 } else { 14 }));
+    ui.painter().rect_filled(ind, CornerRadius::same(radius::SM), if p.dark { hex(0x3B3458) } else { p.surface });
     for (i, (label, w)) in items.iter().zip(&widths).enumerate() {
-        let r = egui::Rect::from_min_size(egui::pos2(x, rect.top() + 2.0), Vec2::new(*w, 26.0));
+        let r = egui::Rect::from_min_size(egui::pos2(lefts[i], rect.top() + 3.0), Vec2::new(*w, 26.0));
         let ir = ui.interact(r, resp.id.with(i), egui::Sense::click());
-        let active = *selected == i;
-        if active {
-            ui.painter().rect(r, CornerRadius::same(radius::XS + 1), p.surface, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
-        } else if ir.hovered() {
-            ui.painter().rect_filled(r, CornerRadius::same(radius::XS + 1), p.hover);
+        let active = cur == i;
+        let color = if active { p.accent_text } else if ir.hovered() { p.text } else { p.text2 };
+        ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, *label, font.clone(), color);
+        if ir.has_focus() {
+            focus_ring(ui, r, radius::SM);
         }
-        ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, *label, if active { semibold(12.0) } else { font.clone() }, if active { p.text } else { p.text2 });
         if ir.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !active {
             *selected = i;
             resp.mark_changed();
         }
-        x += w;
     }
     resp
 }
@@ -633,21 +613,9 @@ pub fn kbd(ui: &mut egui::Ui, text: &str) -> egui::Response {
 /// Botão quadrado só com ícone (28 px, com rótulo acessível na dica).
 pub fn icon_button(ui: &mut egui::Ui, icon: Icon, label: &str, bordered: bool) -> egui::Response {
     let p = pal(ui);
-    let stroke = if bordered {
-        Stroke::new(1.0, p.border)
-    } else {
-        Stroke::NONE
-    };
-    button_with_icon(
-        ui,
-        Some(icon),
-        "",
-        p.text2,
-        Color32::TRANSPARENT,
-        stroke,
-        None,
-    )
-    .on_hover_text(label)
+    let stroke = if bordered { Stroke::new(1.0, p.border) } else { Stroke::NONE };
+    let c = ButtonColors { fill: Color32::TRANSPARENT, hover: p.hover, press: p.selected, fg: p.text2, stroke };
+    button_with_icon(ui, Some(icon), "", c, None).on_hover_text(label)
 }
 
 /// Pílula de texto (contexto, tipos, contagens).
@@ -669,15 +637,13 @@ pub fn chip(
         .response
 }
 
-/// Selo arredondado de ambiente (PROD/STG/DEV).
+/// Selo em pílula (Badge do design system): texto em semibold sobre o fundo do tom.
 pub fn pill(ui: &mut egui::Ui, text: &str, fg: Color32, bg: Color32) -> egui::Response {
     egui::Frame::new()
         .fill(bg)
         .corner_radius(CornerRadius::same(255))
-        .inner_margin(Margin::symmetric(6, 1))
-        .show(ui, |ui| {
-            ui.label(RichText::new(text).color(fg).font(semibold(10.0)))
-        })
+        .inner_margin(Margin::symmetric(8, 2))
+        .show(ui, |ui| ui.label(RichText::new(text).color(fg).font(semibold(11.0))))
         .response
 }
 
@@ -734,4 +700,305 @@ pub fn card_frame(p: &Palette) -> egui::Frame {
         .fill(p.surface)
         .stroke(Stroke::new(1.0, p.border))
         .corner_radius(CornerRadius::same(radius::LG))
+}
+
+// ---------------------------------------------------------------------------------------
+// Componentes do design system da Stringari (Badge, BraceLabel, CopyButton, HoldButton,
+// SlideToConfirm, Toast e Dialog), no tamanho de um app de computador.
+
+/// Tons do Badge.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Tone {
+    Brand,
+    Accent,
+    Success,
+    Warning,
+    Neutral,
+    Solid,
+}
+
+/// Selo (Badge): pílula de 22 px com ponto opcional.
+pub fn badge(ui: &mut egui::Ui, text: &str, tone: Tone, dot: bool) -> egui::Response {
+    let p = pal(ui);
+    let (bg, fg) = match tone {
+        Tone::Brand => (p.selected, p.accent_text),
+        Tone::Accent => (p.ai_subtle, p.ai_text),
+        Tone::Success => (p.success_bg, p.success),
+        Tone::Warning => (p.warning_bg, p.warning),
+        Tone::Neutral => (p.sunken, p.text2),
+        Tone::Solid => (p.accent, p.on_accent),
+    };
+    egui::Frame::new()
+        .fill(bg)
+        .corner_radius(CornerRadius::same(255))
+        .inner_margin(Margin::symmetric(9, 3))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                if dot {
+                    let (r, _) = ui.allocate_exact_size(Vec2::splat(6.0), egui::Sense::hover());
+                    ui.painter().circle_filled(r.center(), 3.0, fg);
+                }
+                ui.label(RichText::new(text).color(fg).font(semibold(11.5)));
+            });
+        })
+        .response
+}
+
+/// O rótulo entre chaves da marca, em Source Code Pro: `{ SEU ID }`. No máximo um por peça.
+pub fn brace_label(ui: &mut egui::Ui, text: &str, color: Color32) -> egui::Response {
+    ui.label(
+        RichText::new(format!("{{ {} }}", text.to_uppercase()))
+            .font(mono(12.0))
+            .extra_letter_spacing(1.0)
+            .color(color),
+    )
+}
+
+/// Copiar e confirmar no próprio botão (CopyButton): o ícone vira um visto e o texto troca
+/// por `done` durante 1,8 s. Fundo lavanda, texto roxo. Devolve `true` no clique.
+pub fn copy_button(ui: &mut egui::Ui, label: &str, done: &str, value: &str) -> bool {
+    copy_button_impl(ui, label, done, value, false)
+}
+
+/// [`copy_button`] sobre a superfície roxa da marca: lavanda com texto roxo nos dois temas.
+pub fn copy_button_on_brand(ui: &mut egui::Ui, label: &str, done: &str, value: &str) -> bool {
+    copy_button_impl(ui, label, done, value, true)
+}
+
+fn copy_button_impl(ui: &mut egui::Ui, label: &str, done: &str, value: &str, brand: bool) -> bool {
+    let mut p = pal(ui);
+    if brand {
+        p = LIGHT;
+        p.sunken = hex(0xF1EFFA);
+        p.selected = hex(0xE4E1F3);
+        p.accent_text = ROXO;
+    }
+    let id = ui.next_auto_id().with("copiar");
+    let now = ui.input(|i| i.time);
+    let at: Option<f64> = ui.ctx().data(|d| d.get_temp(id));
+    let copied = at.is_some_and(|t| now - t < 1.8);
+    if copied {
+        ui.ctx().request_repaint_after_secs(0.1);
+    }
+    let pop = ui.ctx().animate_bool_with_time_and_easing(id.with("pop"), copied, 0.48, egui::emath::easing::back_out);
+    let text = if copied { done } else { label };
+    let fg = if copied { p.success } else { p.accent_text };
+    let galley = ui.painter().layout_no_wrap(text.to_string(), semibold(13.0), fg);
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(12.0 + 16.0 + 8.0 + galley.size().x + 14.0, 32.0), egui::Sense::click());
+    let fill = if copied {
+        p.success_bg
+    } else if resp.is_pointer_button_down_on() || resp.hovered() {
+        p.selected
+    } else {
+        p.sunken
+    };
+    ui.painter().rect_filled(rect, CornerRadius::same(radius::MD), fill);
+    // O ícone de copiar encolhe e some; o visto cresce no lugar, com uma mola.
+    let c = egui::pos2(rect.left() + 12.0 + 8.0, rect.center().y);
+    let s_copy = 16.0 * (1.0 - 0.6 * pop.clamp(0.0, 1.0));
+    let s_ok = 16.0 * (0.4 + 0.6 * pop);
+    if pop < 0.95 {
+        icons::paint(ui.painter(), egui::Rect::from_center_size(c, Vec2::splat(s_copy)), Icon::Copy, alpha(fg, 1.0 - pop.clamp(0.0, 1.0)));
+    }
+    if pop > 0.05 {
+        icons::paint(ui.painter(), egui::Rect::from_center_size(c, Vec2::splat(s_ok)), Icon::Check, alpha(fg, pop.clamp(0.0, 1.0)));
+    }
+    ui.painter().galley(egui::pos2(rect.left() + 12.0 + 16.0 + 8.0, rect.center().y - galley.size().y / 2.0), galley, fg);
+    if resp.has_focus() {
+        focus_ring(ui, rect, radius::MD);
+    }
+    let clicked = resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked();
+    if clicked {
+        ui.ctx().copy_text(value.to_string());
+        ui.ctx().data_mut(|d| d.insert_temp(id, now));
+    }
+    clicked
+}
+
+/// Segurar para confirmar o que não tem volta (HoldButton). Soltar antes cancela; o
+/// preenchimento mostra quanto falta. Pelo teclado, segurar Espaço ou Enter. Devolve `true`
+/// uma vez, quando completa. Use no lugar de um diálogo de confirmação, não em cima dele.
+pub fn hold_button(ui: &mut egui::Ui, text: &str, holding: &str, done: &str) -> bool {
+    let p = pal(ui);
+    let id = ui.next_auto_id().with("segurar");
+    let now = ui.input(|i| i.time);
+    let font = semibold(13.0);
+    let widest = [text, holding, done]
+        .iter()
+        .map(|t| ui.painter().layout_no_wrap(t.to_string(), font.clone(), p.danger).size().x)
+        .fold(0.0, f32::max);
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(14.0 + 16.0 + 8.0 + widest + 14.0, 32.0), egui::Sense::click_and_drag());
+    let keys = resp.has_focus() && ui.input(|i| i.key_down(egui::Key::Space) || i.key_down(egui::Key::Enter));
+    let pressing = resp.is_pointer_button_down_on() || keys;
+    // Estado: início da pressão e momento em que completou.
+    let (start, finished): (Option<f64>, Option<f64>) = ui.ctx().data(|d| d.get_temp(id)).unwrap_or((None, None));
+    let hold = 1.2;
+    let mut fired = false;
+    let (start, finished) = match (start, finished) {
+        (_, Some(f)) if now - f < 1.8 => (None, Some(f)),
+        (None, _) if pressing => (Some(now), None),
+        (Some(s), _) if pressing && now - s >= hold => {
+            fired = true;
+            (None, Some(now))
+        }
+        (Some(s), _) if pressing => (Some(s), None),
+        _ => (None, None),
+    };
+    ui.ctx().data_mut(|d| d.insert_temp(id, (start, finished)));
+    let fraction = match (start, finished) {
+        (_, Some(_)) => 1.0,
+        (Some(s), _) => ((now - s) / hold) as f32,
+        _ => 0.0,
+    };
+    let shown = ui.ctx().animate_value_with_time(id.with("f"), fraction, if start.is_some() { 0.0 } else { 0.32 });
+    if start.is_some() || finished.is_some() || shown > 0.0 {
+        ui.ctx().request_repaint();
+    }
+    let label = if finished.is_some() { done } else if start.is_some() { holding } else { text };
+    let paint_face = |painter: &egui::Painter, fg: Color32| {
+        let c = egui::pos2(rect.left() + 14.0 + 8.0, rect.center().y);
+        icons::paint(painter, egui::Rect::from_center_size(c, Vec2::splat(15.0)), if finished.is_some() { Icon::Check } else { Icon::Trash }, fg);
+        let g = painter.layout_no_wrap(label.to_string(), font.clone(), fg);
+        painter.galley(egui::pos2(rect.left() + 14.0 + 16.0 + 8.0, rect.center().y - g.size().y / 2.0), g, fg);
+    };
+    ui.painter().rect_filled(rect, CornerRadius::same(radius::MD), p.danger_bg);
+    paint_face(ui.painter(), p.danger);
+    // A camada cheia (perigo, texto branco) aparece da esquerda para a direita.
+    let fill_rect = egui::Rect::from_min_max(rect.min, egui::pos2(rect.left() + rect.width() * shown.clamp(0.0, 1.0), rect.bottom()));
+    if fill_rect.width() > 0.5 {
+        let clipped = ui.painter().with_clip_rect(fill_rect);
+        clipped.rect_filled(rect, CornerRadius::same(radius::MD), p.danger_fill);
+        paint_face(&clipped, Color32::WHITE);
+    }
+    if resp.has_focus() {
+        focus_ring(ui, rect, radius::MD);
+    }
+    let _ = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+    fired
+}
+
+/// Deslizar para confirmar um compromisso, como permitir um acesso (SlideToConfirm). Soltar
+/// antes do fim volta. Pelo teclado, as setas andam e End confirma. Devolve `true` uma vez.
+pub fn slide_to_confirm(ui: &mut egui::Ui, text: &str, done: &str, width: f32) -> bool {
+    let p = pal(ui);
+    let id = ui.next_auto_id().with("deslizar");
+    let h = 44.0;
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, h), egui::Sense::click_and_drag());
+    let handle = h - 8.0;
+    let travel = (rect.width() - 8.0 - handle).max(1.0);
+    let (mut pos, mut ok): (f32, bool) = ui.ctx().data(|d| d.get_temp(id)).unwrap_or((0.0, false));
+    let mut fired = false;
+    if !ok {
+        if resp.dragged() {
+            pos = (pos + resp.drag_delta().x / travel).clamp(0.0, 1.0);
+        }
+        if resp.has_focus() {
+            ui.input(|i| {
+                if i.key_pressed(egui::Key::ArrowRight) || i.key_pressed(egui::Key::ArrowUp) {
+                    pos = (pos + 0.2).min(1.0);
+                }
+                if i.key_pressed(egui::Key::ArrowLeft) || i.key_pressed(egui::Key::ArrowDown) {
+                    pos = (pos - 0.2).max(0.0);
+                }
+                if i.key_pressed(egui::Key::Home) {
+                    pos = 0.0;
+                }
+                if i.key_pressed(egui::Key::End) {
+                    pos = 1.0;
+                }
+            });
+        }
+        let released = resp.drag_stopped();
+        if (released && pos > 0.92) || (!resp.dragged() && pos >= 0.99) {
+            ok = true;
+            fired = true;
+            pos = 1.0;
+        } else if released {
+            pos = 0.0;
+        }
+    }
+    ui.ctx().data_mut(|d| d.insert_temp(id, (pos, ok)));
+    // Solto, o botão volta deslizando; arrastando, acompanha o mouse.
+    // Arrastando, acompanha o mouse; solto, volta (ou vai até o fim) deslizando.
+    let x = ui.ctx().animate_value_with_time(id.with("x"), pos, if resp.dragged() { 0.0 } else { 0.36 });
+    let track = if ok { p.success } else { p.sunken };
+    ui.painter().rect_filled(rect, CornerRadius::same(radius::LG), track);
+    let hx = rect.left() + 4.0 + travel * x;
+    if x > 0.0 || ok {
+        let fill = egui::Rect::from_min_max(rect.min, egui::pos2(hx + handle + 4.0, rect.bottom()));
+        ui.painter().rect_filled(fill, CornerRadius::same(radius::LG), if ok { p.success } else { p.accent });
+    }
+    let label = if ok { done } else { text };
+    let text_color = if ok || x > 0.0 { alpha(p.on_accent, if ok { 1.0 } else { (1.0 - x * 2.5).max(0.0) }) } else { p.accent_text };
+    let text_color = if !ok && x > 0.0 { alpha(p.accent_text, (1.0 - x * 2.5).max(0.0)) } else { text_color };
+    ui.painter().text(rect.center() + Vec2::new(handle / 2.0, 0.0), egui::Align2::CENTER_CENTER, label, semibold(13.5), text_color);
+    let hr = egui::Rect::from_min_size(egui::pos2(hx, rect.top() + 4.0), Vec2::splat(handle));
+    let rest = x == 0.0 && !ok;
+    ui.painter().rect_filled(hr, CornerRadius::same(radius::MD), if rest { p.accent } else { Color32::WHITE });
+    icons::paint(ui.painter(), hr.shrink(10.0), if ok { Icon::Check } else { Icon::ChevronRight }, if ok { p.success } else if rest { Color32::WHITE } else { p.accent });
+    if resp.has_focus() {
+        focus_ring(ui, rect, radius::LG);
+    }
+    if x > 0.0 && x < 1.0 && !resp.dragged() {
+        ui.ctx().request_repaint();
+    }
+    if !ok {
+        let _ = resp.on_hover_cursor(if rest { egui::CursorIcon::Grab } else { egui::CursorIcon::Grabbing });
+    }
+    fired
+}
+
+/// Moldura de diálogo do design system: canto de 20 px, sombra 3, margem de 24.
+pub fn dialog_frame(p: &Palette) -> egui::Frame {
+    egui::Frame::new()
+        .fill(p.raised)
+        .stroke(Stroke::new(1.0, p.border))
+        .corner_radius(CornerRadius::same(radius::XL))
+        .inner_margin(Margin::same(24))
+        .shadow(if p.dark {
+            Shadow { offset: [0, 16], blur: 40, spread: 0, color: Color32::from_black_alpha(143) }
+        } else {
+            Shadow { offset: [0, 16], blur: 40, spread: 0, color: Color32::from_rgba_unmultiplied(30, 26, 46, 36) }
+        })
+}
+
+/// Aviso no estilo do Toast: cartão claro com borda, sombra 2 e o ícone num círculo da cor do
+/// tom (sucesso, aviso, erro ou neutro).
+pub fn toast(ui: &mut egui::Ui, tone: Tone, text: &str) -> egui::Response {
+    let p = pal(ui);
+    let (c, icon) = match tone {
+        Tone::Success => (p.success_solid(), Icon::Check),
+        Tone::Warning => (hex(0x9A6200), Icon::Alert),
+        Tone::Accent => (p.danger_fill, Icon::Close),
+        _ => (p.accent, Icon::Info),
+    };
+    egui::Frame::new()
+        .fill(p.raised)
+        .stroke(Stroke::new(1.0, p.border))
+        .corner_radius(CornerRadius::same(radius::LG))
+        .inner_margin(Margin::symmetric(14, 11))
+        .shadow(if p.dark {
+            Shadow { offset: [0, 4], blur: 16, spread: 0, color: Color32::from_black_alpha(102) }
+        } else {
+            Shadow { offset: [0, 4], blur: 16, spread: 0, color: Color32::from_rgba_unmultiplied(30, 26, 46, 20) }
+        })
+        .show(ui, |ui| {
+            ui.set_max_width(420.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 10.0;
+                let (r, _) = ui.allocate_exact_size(Vec2::splat(24.0), egui::Sense::hover());
+                ui.painter().circle_filled(r.center(), 12.0, c);
+                icons::paint(ui.painter(), r.shrink(6.0), icon, Color32::WHITE);
+                ui.add(egui::Label::new(RichText::new(text).size(13.0).color(p.text)).wrap());
+            });
+        })
+        .response
+}
+
+impl Palette {
+    /// Verde de ação (fundo de botão ou de ícone de sucesso), igual nos dois temas.
+    pub fn success_solid(&self) -> Color32 {
+        hex(0x2A7354)
+    }
 }

@@ -15,14 +15,15 @@
 <header class="topo">
   <div class="marca"><span class="logo" aria-hidden="true"></span><strong>Elo</strong><span class="sub">Painel do servidor</span></div>
   <div class="acoes" id="topo-acoes" hidden>
-    <span class="vivo" id="vivo" title="Atualiza sozinho a cada 5 segundos"><i></i><span id="vivo-texto">ao vivo</span></span>
+    <span class="selo selo-sucesso ponto" id="vivo" title="Atualiza sozinho a cada 5 segundos">ao vivo</span>
     <span class="quem" id="quem"></span>
-    <button class="botao fantasma" id="sair" type="button">Sair</button>
+    <button class="botao fantasma p" id="sair" type="button">Sair</button>
   </div>
 </header>
 
 <main id="entrar" class="entrar" hidden>
   <form id="form-entrar" class="cartao entrar-cartao" autocomplete="on">
+    <p class="chaves">{ Painel do servidor }</p>
     <h1>Entrar no painel</h1>
     <p class="nota">Use o usuário e a senha de um técnico <b>administrador</b> da organização.</p>
     <label>Usuário<input id="usuario" name="username" autocomplete="username" required></label>
@@ -50,10 +51,11 @@
       <dl class="dados" id="atualizacao"></dl>
       <p class="aviso" id="atualizacao-aviso" hidden></p>
       <div class="linha-botoes">
-        <button class="botao secundario" id="verificar" type="button">Verificar agora</button>
-        <button class="botao" id="atualizar" type="button" hidden>Atualizar agora</button>
+        <button class="botao secundario p" id="verificar" type="button">Verificar agora</button>
       </div>
-      <p class="nota" id="atualizacao-msg" role="status"></p>
+      <div class="confirmar" id="atualizar" hidden>
+        <p id="atualizar-aviso"></p>
+      </div>
     </section>
   </div>
 
@@ -79,5 +81,6 @@
 
   <footer class="rodape" id="rodape"></footer>
 </main>
+<div class="avisos" id="avisos" aria-live="polite"></div>
 </body>
 </html>

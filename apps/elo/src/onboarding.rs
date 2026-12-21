@@ -110,7 +110,7 @@ impl EloApp {
         let local_online = self.settings.local_server.enabled && self.my_id().is_some();
         let mut act = None;
         let max_h = (ctx.content_rect().height() - 120.0).max(260.0);
-        egui::Modal::new(egui::Id::unique("boas-vindas")).frame(egui::Frame::new().fill(p.raised).stroke(Stroke::new(1.0, p.border)).corner_radius(CornerRadius::same(14)).inner_margin(Margin::same(26))).show(ctx, |ui| {
+        egui::Modal::new(egui::Id::unique("boas-vindas")).frame(theme::dialog_frame(&p)).show(ctx, |ui| {
             ui.set_width(520.0);
             ui.horizontal(|ui| {
                 crate::ui::elo_logo(ui, 30.0);

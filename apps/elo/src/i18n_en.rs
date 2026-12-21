@@ -4,6 +4,13 @@
 //! Gerado a partir da lista do código; mantenha a mesma quantidade de `{}`.
 
 pub static EN: &[(&str, &str)] = &[
+    ("Seu ID", "Your ID"),
+    ("Copiado", "Copied"),
+    ("Deslize para permitir", "Slide to allow"),
+    ("Permitido", "Allowed"),
+    ("Segure para remover", "Hold to remove"),
+    ("Continue segurando", "Keep holding"),
+    ("Removido", "Removed"),
     ("Esperando a tela do outro computador", "Waiting for the other computer's screen"),
     ("A senha foi aceita. Se o outro computador estiver no Linux com Wayland, alguém pode precisar clicar em Compartilhar na tela dele.", "The password was accepted. If the other computer runs Linux with Wayland, someone may need to click Share on its screen."),
     ("Nesta sessão Wayland o sistema pede na tela para liberar o compartilhamento: sem ninguém aqui, o acesso não entra. Aceite uma vez aqui (alguns sistemas guardam) ou entre na sessão Xorg.", "In this Wayland session the system asks on screen to allow sharing: with nobody here, access won't get in. Accept once here (some systems remember it) or log in to the Xorg session."),
