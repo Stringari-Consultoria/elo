@@ -153,6 +153,8 @@ struct State {
     oidc: std::sync::Mutex<Option<oidc::Provider>>,
     /// Códigos de suporte na tela dos aparelhos: código → (ID, nome, validade).
     support: Mutex<HashMap<String, (String, String, u64)>>,
+    /// Códigos que os técnicos passam para as pessoas digitarem no aparelho.
+    tech_codes: Mutex<HashMap<String, TechCodeEntry>>,
     /// Proxies que podem falar sem TLS e informar o IP real (além do próprio computador).
     proxies: Vec<(std::net::IpAddr, u8)>,
     /// Conexões abertas por IP (limite contra quem abre milhares).
@@ -1075,6 +1077,7 @@ async fn control(state: Arc<State>, s: BoxStream, peer: SocketAddr, token: [u8; 
                     state.save_gestao(&g);
                 }
                 state.techs_online.lock().await.retain(|t| t.conn != conn);
+                state.tech_codes.lock().await.retain(|_, e| e.conn != conn);
             }
             ToServer::RequestHelp { message } => {
                 let company = state.gestao.lock().await.company_of(&id);
@@ -1109,14 +1112,7 @@ async fn control(state: Arc<State>, s: BoxStream, peer: SocketAddr, token: [u8; 
                         err(ErrorCode::RateLimited, "códigos de suporte demais abertos agora; tente de novo em alguns minutos");
                         continue;
                     }
-                    // Seis dígitos, sem repetir um código em uso.
-                    let mut code;
-                    loop {
-                        code = format!("{:06}", rand::thread_rng().gen_range(0..1_000_000u32));
-                        if !sup.contains_key(&code) {
-                            break;
-                        }
-                    }
+                    let code = new_code(&sup);
                     sup.insert(code.clone(), (id.clone(), name.clone(), expires));
                     code
                 };
@@ -1159,6 +1155,66 @@ async fn control(state: Arc<State>, s: BoxStream, peer: SocketAddr, token: [u8; 
                 state.notify_techs().await;
                 let _ = tx.try_send(FromServer::SupportFound { code, id: dev, name: dev_name });
             }
+            ToServer::TechCode => {
+                let Some((me, me_name)) = tech.clone() else {
+                    err(ErrorCode::Auth, "entre com a sua conta de técnico");
+                    continue;
+                };
+                let now = now_secs();
+                let expires = now + elo_proto::ctrl::SUPPORT_CODE_SECS;
+                let code = {
+                    let mut codes = state.tech_codes.lock().await;
+                    codes.retain(|_, e| e.conn != conn && e.expires > now);
+                    if codes.len() > 50_000 {
+                        err(ErrorCode::RateLimited, "códigos de técnico demais abertos agora; tente de novo em alguns minutos");
+                        continue;
+                    }
+                    let code = new_code(&codes);
+                    codes.insert(code.clone(), TechCodeEntry { user: me.clone(), name: me_name.clone(), conn, tx: tx.clone(), expires });
+                    code
+                };
+                let _ = tx.try_send(FromServer::TechCode { code, expires });
+            }
+            ToServer::ClaimTechCode { code, message } => {
+                let company = state.gestao.lock().await.company_of(&id);
+                let Some(company) = company else {
+                    err(ErrorCode::BadRequest, "este aparelho não está ligado a uma empresa de suporte");
+                    continue;
+                };
+                support_misses.retain(|t| t.elapsed() < Duration::from_secs(600));
+                if support_misses.len() >= 10 {
+                    err(ErrorCode::RateLimited, "códigos errados demais: espere alguns minutos");
+                    continue;
+                }
+                let code: String = code.chars().filter(|c| c.is_ascii_digit()).collect();
+                let now = now_secs();
+                // Vale uma vez: o primeiro aparelho que digitar leva o código.
+                let found = {
+                    let mut codes = state.tech_codes.lock().await;
+                    match codes.remove(&code) {
+                        Some(e) if e.expires > now => Some(e),
+                        _ => None,
+                    }
+                };
+                let Some(e) = found.filter(|e| !e.tx.is_closed()) else {
+                    support_misses.push(Instant::now());
+                    err(ErrorCode::NotFound, "código do técnico não encontrado ou vencido: confira o número com o técnico ou peça um novo");
+                    continue;
+                };
+                if state.gestao.lock().await.tech(&e.user).is_none() {
+                    err(ErrorCode::NotFound, "o técnico desse código não está mais cadastrado");
+                    continue;
+                }
+                let message: String = message.trim().chars().take(500).collect();
+                // Só o técnico do código fica sabendo (e conecta sozinho).
+                if e.tx.try_send(FromServer::SupportFound { code: code.clone(), id: id.clone(), name: name.clone() }).is_err() {
+                    err(ErrorCode::Offline, "o técnico desse código saiu do Elo: peça um novo código a ele");
+                    continue;
+                }
+                eprintln!("[ajuda] {id} ({name}) digitou o código de {}", e.user);
+                state.log_org(serde_json::json!({"evento": "codigo_tecnico", "usuario": e.user, "id": id, "computador": name, "empresa": company, "mensagem": message, "ip": peer.ip().to_string()})).await;
+                let _ = tx.try_send(FromServer::TechClaimed { code, user: e.user, name: e.name });
+            }
             ToServer::Manage(m) => {
                 let Some((me, me_name)) = tech.clone() else {
                     err(ErrorCode::Auth, "entre com a sua conta de técnico");
@@ -1185,6 +1241,7 @@ async fn control(state: Arc<State>, s: BoxStream, peer: SocketAddr, token: [u8; 
     }
     writer.abort();
     state.techs_online.lock().await.retain(|t| t.conn != conn);
+    state.tech_codes.lock().await.retain(|_, e| e.conn != conn);
     state.waiting.lock().await.retain(|t| t.conn != conn);
     let gone = {
         let mut on = state.online.lock().await;
@@ -1211,6 +1268,26 @@ async fn control(state: Arc<State>, s: BoxStream, peer: SocketAddr, token: [u8; 
 }
 
 /// Técnico entrou nesta conexão: registra e manda o painel.
+/// Código que um técnico passou para a pessoa digitar no aparelho.
+struct TechCodeEntry {
+    user: String,
+    name: String,
+    /// Conexão do técnico: o aviso vai só para ela, e o código some quando ela cai.
+    conn: u64,
+    tx: mpsc::Sender<FromServer>,
+    expires: u64,
+}
+
+/// Seis dígitos que não estão em uso em `taken`.
+fn new_code<V>(taken: &HashMap<String, V>) -> String {
+    loop {
+        let code = format!("{:06}", rand::thread_rng().gen_range(0..1_000_000u32));
+        if !taken.contains_key(&code) {
+            return code;
+        }
+    }
+}
+
 async fn enter_tech(state: &Arc<State>, conn: u64, tx: &mpsc::Sender<FromServer>, user: &str, name: &str, admin: bool, token: String) {
     {
         let mut t = state.techs_online.lock().await;
@@ -1961,6 +2038,7 @@ impl Server {
             waiting: Mutex::new(Vec::new()),
             oidc: std::sync::Mutex::new(None),
             support: Mutex::new(HashMap::new()),
+            tech_codes: Mutex::new(HashMap::new()),
             proxies,
             conns: std::sync::Mutex::new(HashMap::new()),
             notify_queued: std::sync::atomic::AtomicBool::new(false),

@@ -58,6 +58,14 @@ pub enum ToServer {
     /// Técnico: o código que a pessoa leu da tela dela. O servidor diz qual
     /// é o aparelho (`FromServer::SupportFound`); o código vale uma vez.
     FindSupport { code: String },
+    // Daqui para baixo: só para servidores que anunciam "codigo-tecnico".
+    /// Técnico: gera um código curto para passar a quem está falando com ele
+    /// (`FromServer::TechCode`). Um por conexão: pedir de novo troca o código.
+    TechCode,
+    /// Aparelho de empresa: o código que o técnico passou. O pedido vai só
+    /// para esse técnico (`FromServer::SupportFound`, e ele entra sem aceite);
+    /// o aparelho recebe `FromServer::TechClaimed`. Vale uma vez.
+    ClaimTechCode { code: String, message: String },
 }
 
 /// Login pela conta da organização (OpenID Connect), configurado pelo administrador.
@@ -113,9 +121,12 @@ pub struct Registration {
 
 /// Recursos que o servidor anuncia logo depois do `Welcome` (no mesmo
 /// quadro; versões antigas do app ignoram os bytes a mais).
-pub const SERVER_FEATURES: &[&str] = &["empresas", "organizacao", FEATURE_SUPPORT_CODE];
+pub const SERVER_FEATURES: &[&str] = &["empresas", "organizacao", FEATURE_SUPPORT_CODE, FEATURE_TECH_CODE];
 /// Código de suporte (`ToServer::SupportCode` / `FindSupport`).
 pub const FEATURE_SUPPORT_CODE: &str = "codigo-suporte";
+/// Código do técnico (`ToServer::TechCode` / `ClaimTechCode`): o técnico
+/// passa o código e a pessoa digita no aparelho.
+pub const FEATURE_TECH_CODE: &str = "codigo-tecnico";
 /// Validade de um código de suporte.
 pub const SUPPORT_CODE_SECS: u64 = 15 * 60;
 /// Nome da organização dona do servidor ("org=Nome"), quando ela tem nome.
@@ -388,6 +399,13 @@ pub enum FromServer {
     /// Técnico: o aparelho do código de suporte. Conecte com o código
     /// (`session::viewer_with_code`) para entrar sem aceite.
     SupportFound { code: String, id: String, name: String },
+    // Só para quem usou os recursos de "codigo-tecnico".
+    /// Técnico: código para passar à pessoa, válido até `expires` (segundos
+    /// desde 1970). Quando ela digitar, chega `SupportFound`.
+    TechCode { code: String, expires: u64 },
+    /// Aparelho: o código valeu. Só o técnico `user` (nome `name`), com este
+    /// código, entra sem aceite.
+    TechClaimed { code: String, user: String, name: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

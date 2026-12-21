@@ -431,8 +431,16 @@ pub struct EloApp {
     pub support_code: Option<(String, u64)>,
     /// Técnico: conexão aberta por um código de suporte (ID, código).
     pub support_connect: Option<(String, String)>,
-    /// Técnico: janela "Entrar com código de suporte" aberta.
+    /// Técnico: janela "Código de suporte" aberta (com o campo do código
+    /// que a pessoa lê da tela dela, para Elo Cliente antigo).
     pub support_input: Option<String>,
+    /// Técnico: código gerado para passar à pessoa (código, validade).
+    pub tech_code: Option<(String, u64)>,
+    /// Elo Cliente: o código do técnico sendo digitado.
+    pub claim_input: String,
+    /// Elo Cliente: o código do técnico valeu (código, usuário, nome,
+    /// validade): só ele entra, sem aceite.
+    pub tech_claim: Option<(String, String, String, u64)>,
 }
 
 /// Formulário de entrada do técnico.
@@ -535,6 +543,9 @@ impl EloApp {
             access_input: String::new(),
             sso_rx: None,
             support_code: None,
+            tech_code: None,
+            claim_input: String::new(),
+            tech_claim: None,
             support_connect: None,
             support_input: None,
         };
@@ -698,8 +709,12 @@ impl EloApp {
         // Elo Cliente com a chave dos técnicos: só técnico aprovado pede acesso.
         let tech_ca = if self.client_mode() { self.settings.company.as_ref().and_then(|c| c.ca_key()) } else { None };
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-        let support_code = self.support_code.as_ref().filter(|(_, exp)| tech_ca.is_some() && *exp > now).map(|(c, _)| c.clone()).unwrap_or_default();
-        HostOptions { passwords, name: self.settings.device_name.clone(), downloads: self.settings.downloads.clone(), default_permissions: self.settings.default_permissions, restart: elo_core::platform::restart_computer, terminal: elo_core::platform::open_terminal, audio: true, id: self.my_id().unwrap_or_default().to_string(), tech_ca, support_code, techs_direct: false }
+        // O código do técnico que a pessoa digitou (só ele entra) ou o código na tela.
+        let (support_code, support_tech) = match self.tech_claim.as_ref().filter(|c| tech_ca.is_some() && c.3 > now) {
+            Some((code, user, _, _)) => (code.clone(), user.clone()),
+            None => (self.support_code.as_ref().filter(|(_, exp)| tech_ca.is_some() && *exp > now).map(|(c, _)| c.clone()).unwrap_or_default(), String::new()),
+        };
+        HostOptions { passwords, name: self.settings.device_name.clone(), downloads: self.settings.downloads.clone(), default_permissions: self.settings.default_permissions, restart: elo_core::platform::restart_computer, terminal: elo_core::platform::open_terminal, audio: true, id: self.my_id().unwrap_or_default().to_string(), tech_ca, support_code, support_tech, techs_direct: false }
     }
 
     /// Servidor em uso: o local (se ligado) ou o configurado.
@@ -1028,7 +1043,21 @@ impl EloApp {
                         self.help = Some(None);
                     }
                 }
+                Event::TechCode { code, expires } => {
+                    self.tech_code = Some((code, expires));
+                }
+                Event::TechClaimed { code, user, name } => {
+                    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+                    self.tech_claim = Some((code, user, name.clone(), now + 10 * 60));
+                    self.claim_input.clear();
+                    self.toast(t!("{} vai entrar agora, sem precisar do seu aceite.", name));
+                    self.show_window(ctx);
+                }
                 Event::SupportFound { code, id, name } => {
+                    // Quem digitou o código do técnico (ou o técnico digitou o da tela).
+                    self.support_input = None;
+                    self.tech_code = None;
+                    self.show_window(ctx);
                     self.toast(t!("Conectando a {}…", name));
                     self.support_connect = Some((id.clone(), code));
                     self.connect(id, String::new());
@@ -1180,6 +1209,7 @@ impl EloApp {
                         // O código de suporte vale uma vez.
                         if password.is_none() && verified.is_some() {
                             self.support_code = None;
+                            self.tech_claim = None;
                         }
                         h.started = true;
                         h.sas = sas;

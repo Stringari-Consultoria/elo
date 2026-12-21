@@ -552,9 +552,13 @@ pub struct HostOptions {
     /// Aparelho de empresa: chave pública dos técnicos. Com ela, só técnico
     /// aprovado entra, peça acesso ou use a senha (a senha sozinha não basta).
     pub tech_ca: Option<[u8; 32]>,
-    /// Código de suporte que este aparelho está mostrando na tela (vazio =
-    /// nenhum): o técnico aprovado que digitar este código entra sem aceite.
+    /// Código de suporte que este aparelho está mostrando na tela, ou o
+    /// código do técnico que a pessoa digitou aqui (vazio = nenhum): o
+    /// técnico aprovado que conectar com ele entra sem aceite.
     pub support_code: String,
+    /// Usuário do técnico dono do código (o que a pessoa digitou): só ele
+    /// entra pelo código. Vazio = qualquer técnico aprovado com o código.
+    pub support_tech: String,
     /// Aparelho vinculado à empresa: qualquer técnico aprovado entra sem aceite.
     pub techs_direct: bool,
 }
@@ -742,17 +746,21 @@ fn host_run(cfg: &ServerCfg, session: u64, secret: [u8; 16], from_id: &str, from
     // esta sessão (ninguém no meio consegue repassar a assinatura).
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     let proof = if password { &extras.proof } else { &keys.proof };
-    let verified = match (&opt.tech_ca, proof) {
-        (Some(ca), Some((cert, sig))) => elo_proto::cert::check(ca, now, cert, sig, &keys.binding).map(|c| c.name),
+    let cert = match (&opt.tech_ca, proof) {
+        (Some(ca), Some((cert, sig))) => elo_proto::cert::check(ca, now, cert, sig, &keys.binding),
         _ => None,
     };
+    let verified = cert.as_ref().map(|c| c.name.clone());
     if opt.tech_ca.is_some() && verified.is_none() {
         let _ = ch.send(&Msg::Bye(UNVERIFIED.into()));
         return Err(if password { "acesso com senha recusado: quem entrou não é um técnico aprovado da empresa" } else { "pedido de acesso recusado: quem pediu não é um técnico aprovado da empresa" }.into());
     }
     // Sem aceite: aparelho vinculado à empresa, ou o técnico digitou o código
     // de suporte que está na tela daqui (quem está aqui o passou para ele).
-    let by_code = !code.is_empty() && extras.code.as_deref().map(elo_proto::ctrl::clean_code).as_deref() == Some(code.as_str());
+    // Código do técnico: só vale para quem o gerou.
+    let by_code = !code.is_empty()
+        && extras.code.as_deref().map(elo_proto::ctrl::clean_code).as_deref() == Some(code.as_str())
+        && (opt.support_tech.is_empty() || cert.as_ref().is_some_and(|c| c.user == opt.support_tech));
     let direct = keys.mode == AuthMode::Request && verified.is_some() && (opt.techs_direct || by_code);
     let from_name = match &verified {
         Some(n) => format!("{} (técnico)", elo_proto::plain_text(n, 64)),
