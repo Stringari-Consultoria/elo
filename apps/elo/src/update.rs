@@ -111,6 +111,15 @@ pub enum Install {
     Manual(String),
     /// Microsoft Store: a loja atualiza; o Elo nem verifica.
     Store,
+    /// Flatpak (ex.: Flathub): o Flatpak atualiza; o Elo nem verifica.
+    Flatpak,
+}
+
+impl Install {
+    /// Outro programa (a loja, o Flatpak) atualiza o Elo.
+    pub fn external(&self) -> bool {
+        matches!(self, Install::Store | Install::Flatpak)
+    }
 }
 
 impl Install {
@@ -121,7 +130,7 @@ impl Install {
             Install::MacApp(_) => "macos",
             Install::LinuxDir(_) => "linux-x86_64",
             Install::LinuxDeb => "linux-x86_64-deb",
-            Install::Manual(_) | Install::Store => return None,
+            Install::Manual(_) | Install::Store | Install::Flatpak => return None,
         };
         Some(if crate::variant::client_build() { format!("{k}-cliente") } else { k.to_string() })
     }
@@ -143,6 +152,10 @@ fn inside(dir: &Path, base: &Path) -> bool {
 }
 
 pub fn detect() -> Install {
+    #[cfg(target_os = "linux")]
+    if elo_core::flatpak::active() {
+        return Install::Flatpak;
+    }
     if cfg!(debug_assertions) {
         return Install::Manual(t!("versão de desenvolvimento: atualize pelo código").into());
     }
@@ -272,6 +285,7 @@ pub fn install(how: &Install, file: &Path, background: bool) -> Result<(), Strin
     match how {
         Install::Manual(why) => Err(why.clone()),
         Install::Store => Err(t!("a Microsoft Store atualiza o Elo").into()),
+        Install::Flatpak => Err(t!("o Flatpak atualiza o Elo").into()),
         #[cfg(target_os = "windows")]
         Install::WindowsSetup { all_users } => {
             // O instalador fecha o Elo, instala em silêncio e reabre (seção [Run]).
@@ -398,7 +412,7 @@ impl Updater {
     }
 
     pub fn check_now(&mut self) {
-        if self.busy() || self.install == Install::Store {
+        if self.busy() || self.install.external() {
             return;
         }
         let (tx, rx) = std::sync::mpsc::channel();

@@ -27,6 +27,11 @@ pub fn conf_path() -> Option<PathBuf> {
     if !cfg!(target_os = "linux") {
         return None;
     }
+    // Dentro do Flatpak não há pkexec nem acesso ao /etc do sistema.
+    #[cfg(target_os = "linux")]
+    if elo_core::flatpak::active() {
+        return None;
+    }
     ["/etc/gdm3/custom.conf", "/etc/gdm/custom.conf"].into_iter().map(PathBuf::from).find(|p| p.exists())
 }
 

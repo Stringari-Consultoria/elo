@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Iniciar o Elo junto com o computador, por usuário e sem administrador:
 //!
-//! - Linux: `~/.config/autostart/br.com.stringari.elo.desktop` (XDG);
+//! - Linux: `~/.config/autostart/br.com.stringari.elo.desktop` (XDG); como Flatpak, o
+//!   portal Background grava o arquivo pelo Elo (ver [`imp::flatpak`]);
 //! - macOS: `~/Library/LaunchAgents/br.com.stringari.elo.plist` (LaunchAgent);
 //! - Windows: valor `Elo` em `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`
 //!   (instalado pela Microsoft Store: a tarefa de inicialização do pacote,
@@ -74,6 +75,9 @@ mod imp {
     }
 
     pub fn set(on: bool) -> Result<(), String> {
+        if elo_core::flatpak::active() {
+            return flatpak::set(on);
+        }
         let f = file().ok_or("pasta de configuração do usuário não encontrada")?;
         if !on {
             return match std::fs::remove_file(&f) {
@@ -96,7 +100,61 @@ mod imp {
     }
 
     pub fn enabled() -> bool {
+        if elo_core::flatpak::active() {
+            return flatpak::enabled();
+        }
         file().and_then(|f| std::fs::read_to_string(f).ok()).is_some_and(|t| !t.lines().any(|l| l.trim() == "Hidden=true"))
+    }
+
+    /// Flatpak: o arquivo de início automático fica fora da caixa de areia; quem grava é o
+    /// sistema, pelo portal Background. O portal não diz se está ligado: o Elo guarda a
+    /// última escolha na própria pasta.
+    pub mod flatpak {
+        use std::path::PathBuf;
+
+        fn marker() -> PathBuf {
+            crate::settings::config_dir().join("inicio-automatico")
+        }
+
+        pub fn enabled() -> bool {
+            marker().exists()
+        }
+
+        fn mark(on: bool) {
+            let f = marker();
+            if on {
+                if let Some(d) = f.parent() {
+                    let _ = std::fs::create_dir_all(d);
+                }
+                let _ = std::fs::write(&f, b"");
+            } else {
+                let _ = std::fs::remove_file(&f);
+            }
+        }
+
+        /// Guarda a escolha já e pede ao portal numa thread: na primeira vez o sistema pode
+        /// perguntar ao usuário, e a janela não pode travar esperando. Se o sistema
+        /// recusar, desfaz a escolha.
+        pub fn set(on: bool) -> Result<(), String> {
+            mark(on);
+            let exe = std::env::current_exe().ok().and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())).unwrap_or_else(|| "elo".into());
+            let command = vec![exe, super::super::ARG.to_string()];
+            let _ = std::thread::Builder::new().name("elo-inicio-automatico".into()).spawn(move || {
+                let reason = t!("Ficar na bandeja e abrir junto com o computador, para receber acessos.");
+                match elo_core::flatpak::request_background(on, &command, reason) {
+                    Ok(ligado) if ligado == on => {}
+                    Ok(_) => {
+                        eprintln!("[início automático] {}", t!("o sistema não deixou o Elo abrir com o computador"));
+                        mark(!on);
+                    }
+                    Err(e) => {
+                        eprintln!("[início automático] portal Background: {e}");
+                        mark(!on);
+                    }
+                }
+            });
+            Ok(())
+        }
     }
 }
 

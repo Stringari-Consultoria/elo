@@ -39,6 +39,7 @@ impl eframe::App for EloApp {
     /// Roda mesmo com a janela escondida ou minimizada: rede, convites,
     /// sessões, atualizações e bandeja não podem parar.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        crate::sair_se_a_sessao_acabou();
         self.pump(ctx);
         self.tray_tick(ctx);
     }
@@ -1583,10 +1584,15 @@ impl EloApp {
                             }
                             SettingsSection::Updates => {
                                 settings_group(ui, &p, |ui| {
-                                    let store = self.updater.install == crate::update::Install::Store;
+                                    let store = self.updater.install.external();
                                     if store {
                                         ui.label(RichText::new(t!("Versão instalada: {}", crate::update::CURRENT)).size(12.5).color(p.text2));
-                                        ui.add(egui::Label::new(RichText::new(t!("Instalado pela Microsoft Store: as atualizações chegam por ela.")).size(11.5).color(p.muted)).wrap());
+                                        let por = if self.updater.install == crate::update::Install::Flatpak {
+                                            t!("Instalado como Flatpak: as atualizações chegam pela loja de aplicativos (ou por flatpak update).")
+                                        } else {
+                                            t!("Instalado pela Microsoft Store: as atualizações chegam por ela.")
+                                        };
+                                        ui.add(egui::Label::new(RichText::new(por).size(11.5).color(p.muted)).wrap());
                                     }
                                     if !store {
                                     ui.horizontal(|ui| {

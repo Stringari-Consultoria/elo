@@ -14,6 +14,13 @@ precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 Gabriel Stringari"
 SPDX-License-Identifier = "AGPL-3.0-only"
 
+# Descrição para as lojas de aplicativos (Flathub): licença permissiva, como pedem as lojas.
+[[annotations]]
+path = "packaging/flatpak/*.metainfo.xml"
+precedence = "override"
+SPDX-FileCopyrightText = "2026 Gabriel Stringari"
+SPDX-License-Identifier = "MIT"
+
 # Símbolo da Stringari: o arquivo segue a AGPL, mas a marca não (NOTICE, item c).
 [[annotations]]
 path = "assets/marca/**"

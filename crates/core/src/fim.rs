@@ -11,6 +11,10 @@
 //! - gerenciador de sessão do GNOME: o Elo se registra como cliente e responde na hora a
 //!   "posso sair?" (`QueryEndSession`) e sai em `EndSession` ou `Stop` (sair da conta).
 //!
+//! - Flatpak: o gerenciador de sessão fica fora da caixa de areia; no lugar dele, o portal
+//!   Inhibit (`CreateMonitor`) avisa que a sessão vai acabar (`StateChanged`), e o Elo
+//!   responde "pode sair" (`QueryEndResponse`) e sai quando ela está acabando.
+//!
 //! Sem um dos dois (outro ambiente, sem logind), vale o outro; sem nenhum, nada muda.
 
 use ashpd::zbus::{Connection, OwnedFd, OwnedObjectPath};
@@ -24,14 +28,17 @@ const GSM_PATH: &str = "/org/gnome/SessionManager";
 const GSM_CLIENT: &str = "org.gnome.SessionManager.ClientPrivate";
 
 /// Começa a escutar, numa thread própria. `app_id` é o nome do arquivo .desktop sem a
-/// extensão. `sair` roda uma vez, quando a sessão está acabando (ele deve encerrar o processo).
+/// extensão. `sair` roda uma vez, quando a sessão está acabando (ele deve encerrar o processo
+/// na hora, sem as rotinas de saída do C: a janela ainda está desenhando em outra thread).
 pub fn watch(app_id: &'static str, sair: impl Fn() + Send + Sync + 'static) {
     let _ = std::thread::Builder::new().name("elo-fim-da-sessao".into()).spawn(move || {
         let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() else { return };
         rt.block_on(async move {
             tokio::select! {
                 motivo = desligando() => eprintln!("[sessão] {motivo}: fechando o Elo"),
-                motivo = saindo_da_conta(app_id) => eprintln!("[sessão] {motivo}: fechando o Elo"),
+                motivo = async {
+                    if crate::flatpak::active() { saindo_da_conta_portal().await } else { saindo_da_conta(app_id).await }
+                } => eprintln!("[sessão] {motivo}: fechando o Elo"),
             }
         });
         sair();
@@ -102,4 +109,33 @@ async fn saindo_da_conta(app_id: &'static str) -> &'static str {
             else => return nunca("o gerenciador de sessão fechou a conexão".into(), "sair da conta (GNOME)").await,
         }
     }
+}
+
+/// Portal Inhibit (Flatpak): volta quando a sessão está acabando (sair da conta,
+/// desligar ou reiniciar).
+async fn saindo_da_conta_portal() -> &'static str {
+    use ashpd::desktop::inhibit::{InhibitProxy, SessionState};
+    let r = async {
+        let portal = InhibitProxy::new().await.map_err(|e| e.to_string())?;
+        // Inscreve antes de criar o monitor: o primeiro aviso não escapa.
+        let estados = portal.receive_state_changed().await.map_err(|e| e.to_string())?;
+        let monitor = portal.create_monitor(None, Default::default()).await.map_err(|e| e.to_string())?;
+        Ok::<_, String>((portal, estados, monitor))
+    }
+    .await;
+    let (portal, mut estados, monitor) = match r {
+        Ok(x) => x,
+        Err(e) => return nunca(e, "sair da conta (portal)").await,
+    };
+    while let Some(e) = estados.next().await {
+        match e.session_state() {
+            // "Posso sair?": nada a salvar. Se a pessoa cancelar, volta a Running.
+            SessionState::QueryEnd => {
+                let _ = portal.query_end_response(&monitor).await;
+            }
+            SessionState::Ending => return "a sessão vai acabar",
+            SessionState::Running => {}
+        }
+    }
+    nunca("o portal fechou a conexão".into(), "sair da conta (portal)").await
 }

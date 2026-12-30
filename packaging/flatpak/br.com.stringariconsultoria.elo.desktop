@@ -1,0 +1,17 @@
+# SPDX-FileCopyrightText: 2026 Gabriel Stringari
+# SPDX-License-Identifier: AGPL-3.0-only
+# Atalho do Elo instalado como Flatpak (o .deb e o .tar.gz geram o deles em scripts/).
+[Desktop Entry]
+Type=Application
+Name=Elo
+GenericName=Remote Desktop
+GenericName[pt_BR]=Acesso remoto
+Comment=See and control another computer
+Comment[pt_BR]=Acesse e controle outro computador
+Exec=elo
+Icon=br.com.stringariconsultoria.elo
+Terminal=false
+Categories=Network;RemoteAccess;
+Keywords=remote;desktop;support;screen;share;vnc;rdp;
+Keywords[pt_BR]=remoto;acesso;suporte;tela;compartilhar;
+StartupNotify=true

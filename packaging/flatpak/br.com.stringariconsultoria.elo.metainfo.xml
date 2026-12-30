@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+SPDX-FileCopyrightText: 2026 Gabriel Stringari
+SPDX-License-Identifier: MIT
+-->
+<component type="desktop-application">
+  <id>br.com.stringariconsultoria.elo</id>
+  <metadata_license>MIT</metadata_license>
+  <project_license>AGPL-3.0-only</project_license>
+
+  <name>Elo</name>
+  <summary>Remote desktop with end-to-end encryption</summary>
+  <summary xml:lang="pt_BR">Acesso remoto com cifragem ponta a ponta</summary>
+
+  <developer id="br.com.stringariconsultoria">
+    <name>Stringari Consultoria &amp; Tech</name>
+  </developer>
+
+  <description>
+    <p>
+      Elo lets one computer see, hear and control the screen of another, with chat,
+      a shared clipboard and file transfer. Sessions are end-to-end encrypted: the
+      connection server only relays data it cannot read.
+    </p>
+    <p xml:lang="pt_BR">
+      Com o Elo, um computador vê, ouve e controla a tela de outro, com chat, área de
+      transferência compartilhada e envio de arquivos. As sessões são cifradas ponta a
+      ponta: o servidor de conexão só repassa dados que não consegue ler.
+    </p>
+    <p>Features:</p>
+    <p xml:lang="pt_BR">Recursos:</p>
+    <ul>
+      <li>Built-in connection server, or use your own</li>
+      <li>Unattended access with a permanent password</li>
+      <li>Support requests with on-screen approval</li>
+      <li>Screen sharing through the desktop portal on Wayland</li>
+      <li>Starts minimized to the tray with the computer, if you want</li>
+    </ul>
+    <ul xml:lang="pt_BR">
+      <li>Servidor de conexão embutido, ou use o seu</li>
+      <li>Acesso não assistido com senha permanente</li>
+      <li>Pedidos de ajuda com aceite na tela</li>
+      <li>Compartilhamento de tela pelo portal do sistema no Wayland</li>
+      <li>Abre minimizado na bandeja junto com o computador, se você quiser</li>
+    </ul>
+  </description>
+
+  <launchable type="desktop-id">br.com.stringariconsultoria.elo.desktop</launchable>
+
+  <url type="homepage">https://github.com/Stringari-Consultoria/elo</url>
+  <url type="bugtracker">https://github.com/Stringari-Consultoria/elo/issues</url>
+  <url type="vcs-browser">https://github.com/Stringari-Consultoria/elo</url>
+
+  <branding>
+    <color type="primary" scheme_preference="light">#B8AFE8</color>
+    <color type="primary" scheme_preference="dark">#4F4394</color>
+  </branding>
+
+  <content_rating type="oars-1.1">
+    <content_attribute id="social-chat">intense</content_attribute>
+  </content_rating>
+
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+
+  <screenshots>
+    <screenshot type="default">
+      <image>https://raw.githubusercontent.com/Stringari-Consultoria/elo/main/docs/prints/en/01-home.png</image>
+      <caption>Home screen with this computer's ID and password</caption>
+      <caption xml:lang="pt_BR">Tela inicial com o ID e a senha deste computador</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/Stringari-Consultoria/elo/main/docs/prints/en/02-home-dark.png</image>
+      <caption>Dark theme</caption>
+      <caption xml:lang="pt_BR">Tema escuro</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/Stringari-Consultoria/elo/main/docs/prints/en/03-settings.png</image>
+      <caption>Settings</caption>
+      <caption xml:lang="pt_BR">Configurações</caption>
+    </screenshot>
+  </screenshots>
+
+  <releases>
+    <release version="0.2.20" date="2026-12-21">
+      <description>
+        <p>Android app updates itself from GitHub releases.</p>
+      </description>
+    </release>
+    <release version="0.2.19" date="2026-12-21">
+      <description>
+        <p>Fixes for the Android app installation.</p>
+      </description>
+    </release>
+    <release version="0.2.18" date="2026-12-21">
+      <description>
+        <p>Design system components on the desktop app and the server panel.</p>
+      </description>
+    </release>
+  </releases>
+</component>

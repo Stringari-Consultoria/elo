@@ -17,6 +17,9 @@ pub mod embedded;
 /// Fechar sozinho ao desligar, reiniciar ou sair da conta.
 #[cfg(target_os = "linux")]
 pub mod fim;
+/// Elo instalado como Flatpak: portais no lugar de mexer no sistema.
+#[cfg(target_os = "linux")]
+pub mod flatpak;
 #[cfg(target_os = "linux")]
 mod keymap;
 #[cfg(target_os = "linux")]
