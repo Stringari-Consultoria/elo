@@ -7,7 +7,8 @@
 <p align="center">
   <strong>Acesso remoto e suporte técnico de código aberto, com cifragem ponta a ponta e servidor próprio.</strong><br>
   Uma alternativa gratuita ao TeamViewer e ao AnyDesk para Linux, Windows e macOS. Feito em Rust.<br>
-  Sem conta, sem nuvem obrigatória.
+  Sem conta, sem nuvem obrigatória.<br>
+  <a href="https://stringariconsultoria.com.br/projetos/elo">stringariconsultoria.com.br/projetos/elo</a>
 </p>
 
 <p align="center">

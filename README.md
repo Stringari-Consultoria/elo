@@ -7,7 +7,8 @@
 <p align="center">
   <strong>Open-source remote desktop and remote support, end-to-end encrypted, with your own server.</strong><br>
   A free, self-hosted alternative to TeamViewer and AnyDesk for Linux, Windows and macOS. Written in Rust.<br>
-  No account, no mandatory cloud.
+  No account, no mandatory cloud.<br>
+  <a href="https://stringariconsultoria.com.br/en/projects/elo">stringariconsultoria.com.br/en/projects/elo</a>
 </p>
 
 <p align="center">

@@ -47,7 +47,7 @@ SPDX-License-Identifier: MIT
 
   <launchable type="desktop-id">br.com.stringariconsultoria.elo.desktop</launchable>
 
-  <url type="homepage">https://github.com/Stringari-Consultoria/elo</url>
+  <url type="homepage">https://stringariconsultoria.com.br/en/projects/elo</url>
   <url type="bugtracker">https://github.com/Stringari-Consultoria/elo/issues</url>
   <url type="vcs-browser">https://github.com/Stringari-Consultoria/elo</url>
 
