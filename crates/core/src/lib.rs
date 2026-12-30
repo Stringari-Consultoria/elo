@@ -14,6 +14,9 @@ mod awake;
 pub mod client;
 /// Captura e controle vindos de quem embute o Elo (usado no Android).
 pub mod embedded;
+/// Fechar sozinho ao desligar, reiniciar ou sair da conta.
+#[cfg(target_os = "linux")]
+pub mod fim;
 #[cfg(target_os = "linux")]
 mod keymap;
 #[cfg(target_os = "linux")]
