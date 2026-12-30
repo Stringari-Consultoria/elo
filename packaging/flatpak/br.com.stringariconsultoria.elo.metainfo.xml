@@ -84,6 +84,13 @@ SPDX-License-Identifier: MIT
   </screenshots>
 
   <releases>
+    <release version="0.2.21" date="2026-12-30">
+      <description>
+        <p>Elo closes by itself when the computer shuts down, restarts or logs out, instead of making the system wait for it.</p>
+        <p>Ready to run as a Flatpak: updates, start with the computer and end of session go through the desktop portals.</p>
+        <p>Security updates for the D-Bus library.</p>
+      </description>
+    </release>
     <release version="0.2.20" date="2026-12-21">
       <description>
         <p>Android app updates itself from GitHub releases.</p>
