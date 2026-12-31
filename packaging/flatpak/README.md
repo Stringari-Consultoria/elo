@@ -10,6 +10,32 @@ Arquivos do Elo para instalar como Flatpak, com o ID `br.com.stringariconsultori
 
 Confira com `desktop-file-validate` e `appstreamcli validate`.
 
+## Gerar o pacote
+
+`br.com.stringariconsultoria.elo.yml` é o manifesto para gerar um `.flatpak` próprio (não é
+o do Flathub). Compila com `flatpak-builder` a 0.2.21, no runtime GNOME 51 (x86_64).
+
+Precisa do `flatpak-builder` e, do Flathub:
+
+```sh
+flatpak install flathub org.gnome.Platform//51 org.gnome.Sdk//51 \
+  org.freedesktop.Sdk.Extension.rust-stable//26.08 org.freedesktop.Sdk.Extension.llvm22//26.08
+```
+
+Nesta pasta:
+
+```sh
+# Compila e instala para o usuário atual.
+flatpak-builder --user --install --force-clean build-dir br.com.stringariconsultoria.elo.yml
+# Ou gera o arquivo .flatpak.
+flatpak-builder --repo=repo --force-clean build-dir br.com.stringariconsultoria.elo.yml
+flatpak build-bundle repo elo.flatpak br.com.stringariconsultoria.elo
+```
+
+O build não usa a internet: as dependências estão em `generated-sources.json`, gerado do
+`Cargo.lock` pelo `flatpak-cargo-generator.py` (flatpak/flatpak-builder-tools). Numa versão
+nova, troque `tag` e `commit` no manifesto e gere esse arquivo de novo.
+
 ## O que muda dentro do Flatpak
 
 O Elo percebe que roda como Flatpak pela variável `FLATPAK_ID` e então:
@@ -25,6 +51,6 @@ O Elo percebe que roda como Flatpak pela variável `FLATPAK_ID` e então:
 
 ## Uso de IA
 
-A maior parte do código do Elo, inclusive estes arquivos, foi escrita com a ajuda do
+A maior parte do código do Elo, inclusive os arquivos desta pasta e o manifesto, foi escrita com a ajuda do
 Claude Code (Anthropic), com revisão e testes do autor. Os commits feitos assim levam a
 linha `Co-Authored-By: Claude`.

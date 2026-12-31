@@ -8,6 +8,7 @@ path = [
     "**/*.md", "LICENSE", "NOTICE", "Cargo.lock",
     "docs/**", "packaging/**/*.png", "packaging/**/*.ico", "packaging/**/*.svg",
     "packaging/**/*.xml", "packaging/**/*.plist", "packaging/**/*.policy",
+    "packaging/flatpak/*.yml", "packaging/flatpak/generated-sources.json",
     "apps/elo/src/testdata/**",
 ]
 precedence = "aggregate"

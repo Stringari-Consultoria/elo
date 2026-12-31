@@ -6,3 +6,8 @@
 /.dev-config
 /dados-servidor
 /docker-bin
+
+# Build do Flatpak (flatpak-builder).
+/packaging/flatpak/.flatpak-builder/
+/packaging/flatpak/build-dir/
+/packaging/flatpak/repo/

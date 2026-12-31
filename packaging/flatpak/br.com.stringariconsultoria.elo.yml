@@ -1,0 +1,43 @@
+app-id: br.com.stringariconsultoria.elo
+runtime: org.gnome.Platform
+runtime-version: "51"
+sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+  - org.freedesktop.Sdk.Extension.llvm22
+command: elo
+
+finish-args:
+  - --socket=fallback-x11
+  - --socket=wayland
+  - --device=dri
+  - --socket=pulseaudio
+  - --share=network
+  - --share=ipc
+  - --talk-name=org.kde.StatusNotifierWatcher
+
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/llvm22/bin
+  env:
+    CARGO_HOME: /run/build/elo/cargo
+    CARGO_NET_OFFLINE: "true"
+    LIBCLANG_PATH: /usr/lib/sdk/llvm22/lib
+
+modules:
+  - name: elo
+    buildsystem: simple
+    sources:
+      - type: git
+        url: https://github.com/Stringari-Consultoria/elo.git
+        tag: v0.2.21
+        commit: fd1d7fe9ed73f42af3341ef51f50d2da25afef35
+      - generated-sources.json
+    build-commands:
+      - cargo --offline fetch --manifest-path Cargo.toml --verbose
+      - cargo --offline build --release --frozen -p elo
+      - install -Dm755 target/release/elo /app/bin/elo
+      - install -Dm644 packaging/flatpak/br.com.stringariconsultoria.elo.desktop /app/share/applications/br.com.stringariconsultoria.elo.desktop
+      - install -Dm644 packaging/flatpak/br.com.stringariconsultoria.elo.metainfo.xml /app/share/metainfo/br.com.stringariconsultoria.elo.metainfo.xml
+      - install -Dm644 packaging/icons/elo.svg /app/share/icons/hicolor/scalable/apps/br.com.stringariconsultoria.elo.svg
+      - install -Dm644 LICENSE /app/share/licenses/br.com.stringariconsultoria.elo/LICENSE
+      - install -Dm644 NOTICE /app/share/licenses/br.com.stringariconsultoria.elo/NOTICE
