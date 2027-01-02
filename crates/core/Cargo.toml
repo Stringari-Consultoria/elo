@@ -38,6 +38,8 @@ x11rb = { version = "0.13", features = ["xtest", "randr"] }
 evdev = "0.13"
 # Wayland: portal (RemoteDesktop + ScreenCast) e quadros pelo PipeWire.
 ashpd = { version = "0.14", default-features = false, features = ["tokio", "remote_desktop", "screencast", "background", "inhibit"] }
+# D-Bus no Flatpak: repassar descritores de arquivo pelo socket (flatpak_dbus.rs).
+rustix = { version = "1", features = ["net"] }
 # A mesma versão do xcap (só pode haver uma cópia da biblioteca nativa).
 pipewire = "0.10"
 tokio = { version = "1", features = ["rt", "sync", "time", "macros"] }

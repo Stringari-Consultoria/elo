@@ -1605,6 +1605,7 @@ dependencies = [
  "portable-pty",
  "postcard",
  "rand 0.8.8",
+ "rustix 1.1.6",
  "rustls",
  "serde",
  "sha2",

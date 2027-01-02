@@ -48,6 +48,13 @@ O Elo percebe que roda como Flatpak pela variável `FLATPAK_ID` e então:
 | Entrar sozinho se a sessão cair (GDM) | `pkexec` | não aparece |
 | Rolagem suave (`/dev/uinput`) | regra do udev | só com acesso ao dispositivo |
 | Janela | `br.com.stringari.elo` | o ID do Flatpak (o sistema acha o ícone) |
+| D-Bus | conecta direto | por um repassador do próprio Elo (abaixo) |
+
+O `xdg-dbus-proxy` até a 0.1.5, por onde passa o D-Bus de todo Flatpak, derruba as conexões
+do `zbus` 6 (a biblioteca que o Elo usa para os portais), que manda a autenticação sem esperar as respostas.
+Por isso, no Flatpak, o Elo se executa de novo ao abrir, com o endereço do D-Bus apontando
+para um socket dele, e repassa as conexões passo a passo
+(`crates/core/src/flatpak_dbus.rs`).
 
 ## Uso de IA
 

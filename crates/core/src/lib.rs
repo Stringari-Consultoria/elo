@@ -21,6 +21,8 @@ pub mod fim;
 #[cfg(target_os = "linux")]
 pub mod flatpak;
 #[cfg(target_os = "linux")]
+pub mod flatpak_dbus;
+#[cfg(target_os = "linux")]
 mod keymap;
 #[cfg(target_os = "linux")]
 pub mod lock;

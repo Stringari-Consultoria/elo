@@ -27,6 +27,9 @@ fn main() -> eframe::Result {
     if let Some(code) = autologin::cli() {
         std::process::exit(code);
     }
+    // Antes de qualquer thread ou conexão: pode executar o Elo de novo.
+    #[cfg(target_os = "linux")]
+    elo_core::flatpak_dbus::iniciar();
     let app_id = app_id();
     #[cfg(target_os = "linux")]
     fim_da_sessao(app_id);
