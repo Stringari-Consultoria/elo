@@ -84,6 +84,11 @@ SPDX-License-Identifier: MIT
   </screenshots>
 
   <releases>
+    <release version="0.2.22" date="2027-01-02">
+      <description>
+        <p>Flatpak: screen sharing on Wayland, start with the computer and end of session now go through the desktop portals also on systems with an older xdg-dbus-proxy, such as Ubuntu 24.04.</p>
+      </description>
+    </release>
     <release version="0.2.21" date="2026-12-30">
       <description>
         <p>Elo closes by itself when the computer shuts down, restarts or logs out, instead of making the system wait for it.</p>
