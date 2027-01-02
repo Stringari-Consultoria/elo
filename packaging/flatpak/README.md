@@ -13,7 +13,7 @@ Confira com `desktop-file-validate` e `appstreamcli validate`.
 ## Gerar o pacote
 
 `br.com.stringariconsultoria.elo.yml` é o manifesto para gerar um `.flatpak` próprio (não é
-o do Flathub). Compila com `flatpak-builder` a 0.2.21, no runtime GNOME 51 (x86_64).
+o do Flathub). Compila com `flatpak-builder` a 0.2.22, no runtime GNOME 51 (x86_64).
 
 Precisa do `flatpak-builder` e, do Flathub:
 

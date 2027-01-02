@@ -29,8 +29,8 @@ modules:
     sources:
       - type: git
         url: https://github.com/Stringari-Consultoria/elo.git
-        tag: v0.2.21
-        commit: fd1d7fe9ed73f42af3341ef51f50d2da25afef35
+        tag: v0.2.22
+        commit: a8c2786855550076efab0914d06452ef176e683a
       - generated-sources.json
     build-commands:
       - cargo --offline fetch --manifest-path Cargo.toml --verbose
